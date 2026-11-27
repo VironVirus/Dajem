@@ -9,6 +9,9 @@ const nextConfig = {
   outputFileTracingRoot: join(appDirectory, "../.."),
   transpilePackages: ["@repo/ui"],
   poweredByHeader: false,
+  experimental: {
+    agentUpgrade: "security",
+  },
   images: {
     remotePatterns: [
       {
