@@ -41,6 +41,7 @@ export async function POST(request: NextRequest) {
       purpose,
       propertyListingId: body?.propertyListingId,
       delivery: body?.delivery,
+      items: body?.items,
     });
 
     if (!flutterwaveIsConfigured()) {

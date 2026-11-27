@@ -4,6 +4,7 @@ import * as React from "react";
 import { AuthModal } from "./auth-modal";
 import type {
   BidStatus,
+  CartItem,
   DashboardSnapshot,
   DajemActionResponse,
   ApprovalStatus,
@@ -37,10 +38,10 @@ interface DajemContextValue {
   authError: string | null;
   authNotice: string | null;
   mfaRequired: boolean;
-  openAuthModal: (mode?: AuthMode) => void;
+  openAuthModal: (mode?: AuthMode, returnUrl?: string) => void;
   closeAuthModal: () => void;
   refresh: () => Promise<void>;
-  requireAuth: (mode?: AuthMode) => boolean;
+  requireAuth: (mode?: AuthMode, returnUrl?: string) => boolean;
   register: (payload: {
     name: string;
     email: string;
@@ -198,7 +199,7 @@ interface DajemContextValue {
   }) => Promise<void>;
   updateBrandLogo: (imageUrl: string) => Promise<void>;
   updatePropertyListingAgentPayment: (propertyId: string, status: NonNullable<PropertyListing["agentListingPaymentStatus"]>, paymentProofPath?: string) => Promise<void>;
-  startPaymentCheckout: (provider: PaymentProvider, options?: { purpose?: PaymentPurpose; propertyListingId?: string; delivery?: FarmDeliveryInput }) => Promise<{ order?: Order; payment?: DajemActionResponse["payment"] }>;
+  startPaymentCheckout: (provider: PaymentProvider, options?: { purpose?: PaymentPurpose; propertyListingId?: string; delivery?: FarmDeliveryInput; items?: CartItem[] }) => Promise<{ order?: Order; payment?: DajemActionResponse["payment"] }>;
   startFlutterwaveCheckout: () => Promise<{ order?: Order; payment?: DajemActionResponse["payment"] }>;
   verifyFlutterwaveCheckout: (params: { txRef: string; transactionId?: string }) => Promise<{ order?: Order }>;
 }
@@ -236,6 +237,25 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
   const [authError, setAuthError] = React.useState<string | null>(null);
   const [authNotice, setAuthNotice] = React.useState<string | null>(null);
   const [mfaRequired, setMfaRequired] = React.useState(false);
+  const [authReturnUrl, setAuthReturnUrl] = React.useState<string | null>(null);
+  const [guestCart, setGuestCart] = React.useState<CartItem[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem("dajem_guest_cart");
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const saveGuestCart = React.useCallback((next: CartItem[]) => {
+    setGuestCart(next);
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem("dajem_guest_cart", JSON.stringify(next));
+      } catch {}
+    }
+  }, []);
 
   const refresh = React.useCallback(async () => {
     const nextSnapshot = await fetchSnapshot();
@@ -284,11 +304,18 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refresh]);
 
-  const openAuthModal = React.useCallback((mode: AuthMode = "login") => {
+  const openAuthModal = React.useCallback((mode: AuthMode = "login", returnUrl?: string) => {
     setAuthMode(mode);
     setAuthError(null);
     setAuthNotice(null);
     setMfaRequired(false);
+    const target = returnUrl ?? (typeof window !== "undefined" ? window.location.pathname + window.location.search : "/dashboard");
+    setAuthReturnUrl(target);
+    if (typeof window !== "undefined") {
+      try {
+        sessionStorage.setItem("dajem_auth_return_url", target);
+      } catch {}
+    }
     setAuthModalOpen(true);
   }, []);
 
@@ -297,17 +324,17 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
     setAuthError(null);
     setAuthNotice(null);
     setMfaRequired(false);
-  }, []);
-
-  const navigateToDashboard = React.useCallback(() => {
+    setAuthReturnUrl(null);
     if (typeof window !== "undefined") {
-      window.location.assign(new URL("/dashboard", window.location.origin).toString());
+      try {
+        sessionStorage.removeItem("dajem_auth_return_url");
+      } catch {}
     }
   }, []);
 
-  const requireAuth = React.useCallback((mode: AuthMode = "login") => {
+  const requireAuth = React.useCallback((mode: AuthMode = "login", returnUrl?: string) => {
     if (snapshot.currentUser) return true;
-    openAuthModal(mode);
+    openAuthModal(mode, returnUrl);
     return false;
   }, [openAuthModal, snapshot.currentUser]);
 
@@ -350,6 +377,56 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const handleAuthSuccess = React.useCallback(async (nextSnapshot?: DashboardSnapshot) => {
+    setAuthModalOpen(false);
+    setAuthError(null);
+    setMfaRequired(false);
+
+    // Merge guest cart items into the user's cart
+    if (guestCart.length > 0) {
+      for (const item of guestCart) {
+        try {
+          await postAction("add-to-cart", {
+            productId: item.productId,
+            quantity: item.quantity,
+            variantKey: item.variantKey,
+            variantLabel: item.variantLabel,
+          });
+        } catch {}
+      }
+      saveGuestCart([]);
+    }
+
+    let target = authReturnUrl;
+    if (!target && typeof window !== "undefined") {
+      try {
+        target = sessionStorage.getItem("dajem_auth_return_url");
+      } catch {}
+    }
+    if (typeof window !== "undefined") {
+      try {
+        sessionStorage.removeItem("dajem_auth_return_url");
+      } catch {}
+    }
+    setAuthReturnUrl(null);
+
+    if (typeof window !== "undefined") {
+      const currentPath = window.location.pathname;
+      if (!target || target === "/dashboard" || target === "/login" || target === "/signup") {
+        if (target === "/dashboard" && currentPath !== "/dashboard") {
+          window.location.assign("/dashboard");
+          return;
+        }
+        return;
+      }
+      const targetUrl = new URL(target, window.location.origin);
+      if (targetUrl.pathname === currentPath && targetUrl.search === window.location.search) {
+        return;
+      }
+      window.location.assign(targetUrl.toString());
+    }
+  }, [authReturnUrl, guestCart, postAction, saveGuestCart]);
+
   const register = React.useCallback(async (payload: {
     name: string;
     email: string;
@@ -370,12 +447,9 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
   }, [postAction]);
 
   const finishSupabaseLogin = React.useCallback(async (accessToken: string) => {
-    await postAction("complete-supabase-auth", { accessToken });
-    setAuthModalOpen(false);
-    setAuthError(null);
-    setMfaRequired(false);
-    navigateToDashboard();
-  }, [navigateToDashboard, postAction]);
+    const data = await postAction("complete-supabase-auth", { accessToken });
+    await handleAuthSuccess(data.snapshot as DashboardSnapshot | undefined);
+  }, [handleAuthSuccess, postAction]);
 
   const login = React.useCallback(async (payload: { email: string; password: string }) => {
     const supabase = getSupabaseBrowserClient();
@@ -399,11 +473,9 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
     }
 
     // Existing accounts remain available while they are safely moved to Supabase Auth.
-    await postAction("login", payload);
-    setAuthModalOpen(false);
-    setAuthError(null);
-    navigateToDashboard();
-  }, [finishSupabaseLogin, navigateToDashboard, postAction]);
+    const result = await postAction("login", payload);
+    await handleAuthSuccess(result.snapshot as DashboardSnapshot | undefined);
+  }, [finishSupabaseLogin, handleAuthSuccess, postAction]);
 
   const verifyMfa = React.useCallback(async (code: string) => {
     const supabase = getSupabaseBrowserClient();
@@ -440,15 +512,16 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
 
   const startPaymentCheckout = React.useCallback(async (
     provider: PaymentProvider,
-    options: { purpose?: PaymentPurpose; propertyListingId?: string; delivery?: FarmDeliveryInput } = {},
+    options: { purpose?: PaymentPurpose; propertyListingId?: string; delivery?: FarmDeliveryInput; items?: CartItem[] } = {},
   ) => {
     setBusyAction(`${provider}-checkout`);
     try {
+      const checkoutItems = options.items ?? (snapshot.currentUser ? undefined : guestCart);
       const response = await fetch("/api/flutterwave/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify(options),
+        body: JSON.stringify({ ...options, items: checkoutItems }),
       });
       const data = await response.json();
       if (!response.ok) {
@@ -457,6 +530,9 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
       if (data.snapshot) {
         setSnapshot(data.snapshot as DashboardSnapshot);
       }
+      if (!snapshot.currentUser && data.order) {
+        saveGuestCart([]);
+      }
       return {
         order: data.order as Order | undefined,
         payment: data.payment as DajemActionResponse["payment"] | undefined,
@@ -464,7 +540,7 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setBusyAction(null);
     }
-  }, []);
+  }, [guestCart, saveGuestCart, snapshot.currentUser]);
 
   const startFlutterwaveCheckout = React.useCallback(async () => (
     startPaymentCheckout("flutterwave")
@@ -497,10 +573,16 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const effectiveCart = snapshot.currentUser ? snapshot.cart : guestCart;
+  const effectiveSnapshot = React.useMemo(() => {
+    if (snapshot.currentUser) return snapshot;
+    return { ...snapshot, cart: guestCart };
+  }, [snapshot, guestCart]);
+
   const value = React.useMemo<DajemContextValue>(() => ({
-    snapshot,
+    snapshot: effectiveSnapshot,
     currentUser: snapshot.currentUser,
-    cartCount: snapshot.cart.reduce((total, item) => total + item.quantity, 0),
+    cartCount: effectiveCart.reduce((total, item) => total + item.quantity, 0),
     isBootstrapping,
     isBusy: busyAction !== null,
     authMode,
@@ -518,17 +600,75 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
     completeMfaEnrollment,
     logout,
     navigateToUrl,
-    addToCart: async (productId, quantity, variant) => {
-      await postAction("add-to-cart", { productId, quantity, ...variant });
+    addToCart: async (productId, quantity = 1, variant) => {
+      if (snapshot.currentUser) {
+        await postAction("add-to-cart", { productId, quantity, ...variant });
+      } else {
+        const inventoryItem = snapshot.inventory.find((i) => i.productId === productId);
+        if (!inventoryItem) throw new Error("That product is no longer available.");
+        if (inventoryItem.availableUnits <= 0) throw new Error("This item is currently out of stock.");
+        const cleanKey = variant?.variantKey ? String(variant.variantKey).trim().toLowerCase() : undefined;
+        const cleanLabel = variant?.variantLabel ? String(variant.variantLabel).trim() : undefined;
+        const existingIndex = guestCart.findIndex((item) => item.productId === productId && (item.variantKey ?? undefined) === cleanKey);
+        let nextCart: CartItem[];
+        if (existingIndex >= 0) {
+          const existing = guestCart[existingIndex]!;
+          const nextQty = Math.min(inventoryItem.availableUnits, existing.quantity + quantity);
+          nextCart = guestCart.map((item, idx) => idx === existingIndex ? { ...item, quantity: nextQty } : item);
+        } else {
+          const newItem: CartItem = {
+            productId: inventoryItem.productId,
+            name: inventoryItem.name,
+            category: inventoryItem.category,
+            price: inventoryItem.promoPrice ?? inventoryItem.price,
+            quantity: Math.min(inventoryItem.availableUnits, quantity),
+            description: inventoryItem.description,
+            stockStatus: inventoryItem.stockStatus,
+            imageBg: inventoryItem.imageBg,
+            imageUrl: inventoryItem.imageUrl,
+            variantKey: cleanKey,
+            variantLabel: cleanLabel,
+            age: inventoryItem.age,
+            weight: inventoryItem.weight,
+            shippingWeightKg: inventoryItem.shippingWeightKg,
+            originalPrice: inventoryItem.originalPrice,
+          };
+          nextCart = [newItem, ...guestCart];
+        }
+        saveGuestCart(nextCart);
+      }
     },
     updateCartItem: async (productId, quantity, variant) => {
-      await postAction("update-cart-item", { productId, quantity, ...variant });
+      if (snapshot.currentUser) {
+        await postAction("update-cart-item", { productId, quantity, ...variant });
+      } else {
+        const cleanKey = variant?.variantKey ? String(variant.variantKey).trim().toLowerCase() : undefined;
+        const inventoryItem = snapshot.inventory.find((i) => i.productId === productId);
+        const maxUnits = inventoryItem?.availableUnits ?? quantity;
+        const safeQty = Math.max(0, Math.min(maxUnits, quantity));
+        let nextCart: CartItem[];
+        if (safeQty === 0) {
+          nextCart = guestCart.filter((item) => !(item.productId === productId && (item.variantKey ?? undefined) === cleanKey));
+        } else {
+          nextCart = guestCart.map((item) => (item.productId === productId && (item.variantKey ?? undefined) === cleanKey) ? { ...item, quantity: safeQty } : item);
+        }
+        saveGuestCart(nextCart);
+      }
     },
     removeCartItem: async (productId, variant) => {
-      await postAction("remove-cart-item", { productId, ...variant });
+      if (snapshot.currentUser) {
+        await postAction("remove-cart-item", { productId, ...variant });
+      } else {
+        const cleanKey = variant?.variantKey ? String(variant.variantKey).trim().toLowerCase() : undefined;
+        saveGuestCart(guestCart.filter((item) => !(item.productId === productId && (item.variantKey ?? undefined) === cleanKey)));
+      }
     },
     clearCart: async () => {
-      await postAction("clear-cart");
+      if (snapshot.currentUser) {
+        await postAction("clear-cart");
+      } else {
+        saveGuestCart([]);
+      }
     },
     quoteFarmDelivery: async (payload) => {
       const result = await postAction("quote-farm-delivery", payload) as unknown as { quote: FarmDeliveryQuote };
@@ -610,7 +750,10 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
     register,
     resendVerification,
     requireAuth,
-    snapshot,
+    effectiveSnapshot,
+    effectiveCart,
+    guestCart,
+    saveGuestCart,
     startPaymentCheckout,
     startFlutterwaveCheckout,
     verifyFlutterwaveCheckout,

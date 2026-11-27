@@ -186,7 +186,7 @@ export default function RealEstatePage() {
   const handleBidSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!activeProperty) return;
-    if (!requireAuth("login")) return;
+    if (!requireAuth("login", "/properties/listings")) return;
 
     await submitBid({
       propertyId: activeProperty.id,
@@ -204,7 +204,7 @@ export default function RealEstatePage() {
 
   const handleListingSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!requireAuth("signup")) return;
+    if (!requireAuth("signup", "/properties/submit")) return;
 
     const result = await submitPropertyListing({
       title: listingForm.title,
@@ -620,8 +620,8 @@ export default function RealEstatePage() {
                 <div className="mb-5 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
                   <p className="mb-3">Sign in to submit and track this property.</p>
                   <div className="flex flex-wrap gap-3">
-                    <Button type="button" onClick={() => openAuthModal("login")}>Login</Button>
-                    <Button type="button" variant="outline" onClick={() => openAuthModal("signup")}>
+                    <Button type="button" onClick={() => openAuthModal("login", "/properties/submit")}>Login</Button>
+                    <Button type="button" variant="outline" onClick={() => openAuthModal("signup", "/properties/submit")}>
                       Create account
                     </Button>
                   </div>
@@ -773,8 +773,8 @@ export default function RealEstatePage() {
               <div className="rounded-xl border border-dashed p-5 text-sm text-muted-foreground">
                 <p className="mb-4">Sign in to send a tracked bid and follow the status from your dashboard.</p>
                 <div className="flex flex-wrap gap-3">
-                  <Button onClick={() => openAuthModal("login")}>Login</Button>
-                  <Button variant="outline" onClick={() => openAuthModal("signup")}>
+                  <Button onClick={() => openAuthModal("login", "/properties/listings")}>Login</Button>
+                  <Button variant="outline" onClick={() => openAuthModal("signup", "/properties/listings")}>
                     Create account
                   </Button>
                 </div>

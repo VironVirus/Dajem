@@ -25,12 +25,18 @@ public class MainActivity extends BridgeActivity {
             getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
                 @Override
                 public void handleOnBackPressed() {
-                    if (webView.canGoBack()) {
-                        webView.goBack();
-                    } else {
-                        setEnabled(false);
-                        getOnBackPressedDispatcher().onBackPressed();
-                    }
+                    webView.evaluateJavascript(
+                        "(function(){var event=new Event('dajem:native-back',{cancelable:true});window.dispatchEvent(event);return event.defaultPrevented;})()",
+                        handled -> {
+                            if ("true".equals(handled)) return;
+                            if (webView.canGoBack()) {
+                                webView.goBack();
+                            } else {
+                                setEnabled(false);
+                                getOnBackPressedDispatcher().onBackPressed();
+                            }
+                        }
+                    );
                 }
             });
 
@@ -49,7 +55,7 @@ public class MainActivity extends BridgeActivity {
                     if (userAgent != null) {
                         request.addRequestHeader("User-Agent", userAgent);
                     }
-                    request.setDescription("Downloading DAJEM Group Android package...");
+                    request.setDescription("Saving your DAJEM file to Downloads");
                     String fileName = URLUtil.guessFileName(url, contentDisposition, effectiveMime);
                     if (!fileName.endsWith(".apk") && url != null && url.contains(".apk")) {
                         fileName = "dajem-app.apk";
@@ -63,7 +69,7 @@ public class MainActivity extends BridgeActivity {
                         dm.enqueue(request);
                         Toast.makeText(
                             getApplicationContext(),
-                            "Downloading " + fileName + " — check notifications to install.",
+                            "Downloading " + fileName + " to Downloads.",
                             Toast.LENGTH_LONG
                         ).show();
                         return;
@@ -76,7 +82,7 @@ public class MainActivity extends BridgeActivity {
                     Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
                     startActivity(browserIntent);
                 } catch (Exception ignored) {
-                    Toast.makeText(getApplicationContext(), "Unable to start APK download.", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(getApplicationContext(), "Unable to download this file.", Toast.LENGTH_SHORT).show();
                 }
             });
         }

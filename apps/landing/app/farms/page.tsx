@@ -148,6 +148,7 @@ export default function PoultryPage() {
   const [deliveryDetails, setDeliveryDetails] = React.useState({
     recipientName: "",
     phone: "",
+    email: "",
     address: "",
     state: "",
     localGovernment: "",
@@ -192,6 +193,7 @@ export default function PoultryPage() {
     setDeliveryDetails({
       recipientName: currentUser.name,
       phone: currentUser.phone,
+      email: currentUser.email,
       address: currentUser.address ?? "",
       state: currentUser.state ?? "",
       localGovernment: currentUser.localGovernment ?? "",
@@ -201,15 +203,19 @@ export default function PoultryPage() {
     setDeliveryError(null);
   }, [currentUser]);
 
+  React.useEffect(() => {
+    if (currentUser) {
+      useSavedDeliveryAddress();
+    }
+  }, [currentUser, useSavedDeliveryAddress]);
+
   const handleAddToCart = async (productId: string) => {
-    if (!requireAuth("signup")) return;
     await addToCart(productId, 1);
     setCartOpen(true);
   };
 
   const handleAddChickenToCart = async () => {
     if (!selectedChickenProduct) return;
-    if (!requireAuth("signup")) return;
 
     await addToCart(selectedChickenProduct.productId, 1, {
       variantKey: getChickenVariantKey(selectedChickenVariantLabel),
@@ -226,7 +232,6 @@ export default function PoultryPage() {
   };
 
   const openInvoiceReview = () => {
-    if (!requireAuth("login")) return;
     if (snapshot.cart.length === 0) return;
     setCheckoutError(null);
     if (currentUser) useSavedDeliveryAddress();
@@ -250,16 +255,28 @@ export default function PoultryPage() {
   };
 
   const handleCheckout = async () => {
-    if (!requireAuth("login")) return;
     if (deliveryRequested && !deliveryQuote) {
       setCheckoutError("Check delivery availability before proceeding to payment.");
+      return;
+    }
+    if (!currentUser && (!deliveryDetails.email || !deliveryDetails.email.includes("@"))) {
+      setCheckoutError("Please enter a valid email address so we can send your order invoice and receipt.");
+      return;
+    }
+    if (!currentUser && (!deliveryDetails.recipientName || !deliveryDetails.phone)) {
+      setCheckoutError("Please enter your name and phone number for order processing.");
       return;
     }
     setCheckoutError(null);
 
     try {
       const result = await startPaymentCheckout("flutterwave", {
-        delivery: deliveryRequested ? deliveryDetails : undefined,
+        delivery: deliveryRequested ? deliveryDetails : (!currentUser ? {
+          ...deliveryDetails,
+          address: deliveryDetails.address || "Local Pickup (Farm Gate)",
+          state: deliveryDetails.state || "Enugu",
+          localGovernment: deliveryDetails.localGovernment || "Enugu North",
+        } : undefined),
       });
       if (result.payment?.mode === "redirect" && result.payment.checkoutUrl) {
         setInvoiceOpen(false);
@@ -271,7 +288,9 @@ export default function PoultryPage() {
         setInvoiceOpen(false);
         setLastOrder(result.order);
         setCartOpen(false);
-        await navigateToUrl("/dashboard#billing");
+        if (currentUser) {
+          await navigateToUrl("/dashboard#billing");
+        }
       }
     } catch (error) {
       setCheckoutError(error instanceof Error ? error.message : "Checkout failed.");
@@ -735,22 +754,21 @@ export default function PoultryPage() {
       <Sheet
         isOpen={cartOpen}
         onClose={() => setCartOpen(false)}
-        title={`Shared Cart${currentUser ? ` for ${currentUser.name}` : ""}`}
+        title={`Your Cart${currentUser ? ` (${currentUser.name})` : ""}`}
       >
         <div className="space-y-5">
-          {!currentUser ? (
-            <div className="space-y-4 rounded-xl border border-dashed p-5 text-sm text-muted-foreground">
-              <p>Sign in to keep your DAJEM Farms cart synced with the shared dashboard.</p>
-              <div className="flex flex-wrap gap-3">
-                <Button onClick={() => openAuthModal("login")}>Login</Button>
-                <Button variant="outline" onClick={() => openAuthModal("signup")}>
-                  Create account
-                </Button>
-              </div>
+          {!currentUser && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground">
+              <span>Sign in to save your delivery address and view orders on your dashboard.</span>
+              <Button size="sm" variant="ghost" onClick={() => openAuthModal("login", "/farms")}>
+                Sign In
+              </Button>
             </div>
-          ) : snapshot.cart.length === 0 ? (
-            <div className="space-y-2 rounded-xl border border-dashed p-5 text-sm text-muted-foreground">
-              <p>Your cart is empty.</p>
+          )}
+
+          {snapshot.cart.length === 0 ? (
+            <div className="space-y-2 rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+              <p className="font-semibold text-foreground">Your cart is empty.</p>
               <p>Add products from the catalog to begin checkout.</p>
             </div>
           ) : (
@@ -838,13 +856,61 @@ export default function PoultryPage() {
           <div className="grid gap-3 text-sm sm:grid-cols-2">
             <div className="rounded-xl border p-3">
               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Customer</p>
-              <p className="mt-1 font-semibold text-foreground">{currentUser?.name ?? "Guest"}</p>
+              <p className="mt-1 font-semibold text-foreground">{currentUser?.name || deliveryDetails.recipientName || "Guest Customer"}</p>
             </div>
             <div className="rounded-xl border p-3">
               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Contact</p>
-              <p className="mt-1 font-semibold text-foreground">{currentUser?.email ?? "Sign in required"}</p>
+              <p className="mt-1 font-semibold text-foreground">{currentUser?.email || deliveryDetails.email || "Guest (email required below)"}</p>
             </div>
           </div>
+
+          {!currentUser && (
+            <div className="space-y-3 rounded-2xl border bg-muted/30 p-4">
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-semibold text-foreground">Customer contact for invoice receipt</p>
+                <Button type="button" size="sm" variant="ghost" onClick={() => openAuthModal("login", "/farms")}>
+                  Registered? Sign In
+                </Button>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="guest-recipient">Your Name</Label>
+                  <Input
+                    id="guest-recipient"
+                    required
+                    value={deliveryDetails.recipientName}
+                    onChange={(event) => setDeliveryDetails((current) => ({ ...current, recipientName: event.target.value }))}
+                    placeholder="Full name"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="guest-email">Your Email</Label>
+                  <Input
+                    id="guest-email"
+                    type="email"
+                    required
+                    value={deliveryDetails.email}
+                    onChange={(event) => setDeliveryDetails((current) => ({ ...current, email: event.target.value }))}
+                    placeholder="For invoice confirmation"
+                  />
+                </div>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label htmlFor="guest-phone">Phone number</Label>
+                  <Input
+                    id="guest-phone"
+                    type="tel"
+                    required
+                    value={deliveryDetails.phone}
+                    onChange={(event) => setDeliveryDetails((current) => ({ ...current, phone: event.target.value }))}
+                    placeholder="Phone number"
+                  />
+                </div>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Outside customers can order without registering, but must re-enter details each time. Registered accounts auto-fill delivery details for 1-click checkout.
+              </p>
+            </div>
+          )}
 
           <div className="space-y-3">
             {snapshot.cart.map((item) => (
@@ -879,7 +945,11 @@ export default function PoultryPage() {
               <div className="mt-4 space-y-3 border-t pt-4">
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-sm font-semibold text-foreground">Delivery address</p>
-                  <Button type="button" size="sm" variant="outline" onClick={useSavedDeliveryAddress}>Use my saved address</Button>
+                  {currentUser && (
+                    <Button type="button" size="sm" variant="outline" onClick={useSavedDeliveryAddress}>
+                      Use my saved address
+                    </Button>
+                  )}
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5"><Label htmlFor="delivery-recipient">Recipient name</Label><Input id="delivery-recipient" required value={deliveryDetails.recipientName} onChange={(event) => { setDeliveryDetails((current) => ({ ...current, recipientName: event.target.value })); setDeliveryQuote(null); }} /></div>

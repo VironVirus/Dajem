@@ -1492,7 +1492,7 @@ export default function SurveyPage() {
     event.preventDefault();
     setQuoteError(null);
 
-    if (!requireAuth("signup")) return;
+    if (!requireAuth("signup", "/survey/inquiry")) return;
     if (!quoteForm.attested) return;
 
     if (quoteForm.serviceType === "property-search" && !quoteForm.propertySearchLayout) {
@@ -1958,8 +1958,8 @@ export default function SurveyPage() {
                 <div className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
                   <p className="mb-3">Sign in to submit and track this request.</p>
                   <div className="flex flex-wrap gap-3">
-                    <Button type="button" onClick={() => openAuthModal("login")}>Login</Button>
-                    <Button type="button" variant="outline" onClick={() => openAuthModal("signup")}>
+                    <Button type="button" onClick={() => openAuthModal("login", "/survey/inquiry")}>Login</Button>
+                    <Button type="button" variant="outline" onClick={() => openAuthModal("signup", "/survey/inquiry")}>
                       Create account
                     </Button>
                   </div>
@@ -2291,7 +2291,7 @@ export default function SurveyPage() {
               </label>
 
               <Button type="submit" className="w-full bg-cyan-600 text-white hover:bg-cyan-700" disabled={!quoteForm.attested}>
-                Submit Verification Request
+                {!currentUser ? "Sign in to submit request" : "Submit Verification Request"}
               </Button>
             </form>
           </Card>

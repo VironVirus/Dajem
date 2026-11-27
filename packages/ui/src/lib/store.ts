@@ -287,6 +287,8 @@ export interface SurveyRequest {
   lifting?: {
     estateId: string;
     estateName: string;
+    courtId?: string;
+    courtName?: string;
     plotNumber: string;
     layout: string;
     areaSqm: number;
@@ -313,10 +315,19 @@ export interface LiftingCataloguePlot {
   exclusionReason?: string;
 }
 
+export interface LiftingSubEstate {
+  id: string;
+  name: string;
+  prefix?: string;
+  layout?: string;
+  plotCount?: number;
+}
+
 export interface LiftingCatalogueEstate {
   id: string;
   name: string;
   approved: boolean;
+  subEstates?: LiftingSubEstate[];
   plots: LiftingCataloguePlot[];
 }
 

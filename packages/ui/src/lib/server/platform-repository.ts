@@ -188,27 +188,50 @@ function approvedLiftingEstate(state: PlatformState, estateId: string) {
   return state.liftingCatalogue.find((estate) => estate.id === estateId && estate.approved) ?? null;
 }
 
-function findApprovedLiftingPlot(state: PlatformState, estateId: string, rawPlotNumber: string) {
+function findApprovedLiftingPlot(state: PlatformState, estateId: string, rawPlotNumber: string, courtId?: string) {
   const estate = approvedLiftingEstate(state, estateId);
-  const canonical = canonicalizeLiftingPlotInput(estateId, rawPlotNumber);
+  const canonical = canonicalizeLiftingPlotInput(estateId, rawPlotNumber, courtId);
   if (!estate || !canonical) return null;
-  const plot = estate.plots.find((entry) => entry.number === canonical && !entry.excluded) ?? null;
-  return plot ? { estate, plot } : null;
+
+  const subEstate = estate.subEstates?.find(
+    (item) => item.id === courtId || item.name.toLowerCase() === courtId?.toLowerCase(),
+  );
+
+  const plot = estate.plots.find((entry) => {
+    if (entry.excluded) return false;
+    if (subEstate && entry.layout && entry.layout !== subEstate.layout && entry.layout !== subEstate.name) {
+      return false;
+    }
+    return entry.number === canonical || entry.number === rawPlotNumber.trim().toUpperCase();
+  }) ?? estate.plots.find((entry) => entry.number === canonical && !entry.excluded) ?? null;
+
+  return plot ? { estate, plot, subEstate } : null;
 }
 
-export async function listApprovedLiftingEstates(sessionEmail: string | null) {
+export async function listApprovedLiftingEstates(sessionEmail?: string | null) {
   const state = await readPlatformState();
-  requireUser(state, sessionEmail);
   return state.liftingCatalogue
     .filter((estate) => estate.approved && estate.plots.some((plot) => !plot.excluded))
-    .map(({ id, name }) => ({ id, name }));
+    .map(({ id, name, subEstates }) => ({ id, name, subEstates }));
 }
 
-export async function lookupApprovedLiftingPlot(sessionEmail: string | null, estateId: string, plotNumber: string) {
+export async function lookupApprovedLiftingPlot(
+  sessionEmail: string | null | undefined,
+  estateId: string,
+  plotNumber: string,
+  courtId?: string,
+) {
   const state = await readPlatformState();
-  requireUser(state, sessionEmail);
-  const match = findApprovedLiftingPlot(state, estateId, plotNumber);
-  return match ? { number: match.plot.number, areaSqm: match.plot.areaSqm, layout: match.plot.layout, use: match.plot.use } : null;
+  const match = findApprovedLiftingPlot(state, estateId, plotNumber, courtId);
+  return match
+    ? {
+        number: match.plot.number,
+        areaSqm: match.plot.areaSqm,
+        layout: match.plot.layout,
+        use: match.plot.use,
+        courtName: match.subEstate?.name,
+      }
+    : null;
 }
 
 const supportTicketCategories: SupportTicketCategory[] = ["Order & Delivery", "Survey", "Homes", "Account", "General"];
@@ -386,7 +409,6 @@ export async function getSnapshot(sessionEmail: string | null) {
 
 export async function quoteFarmDeliveryForCheckout(sessionEmail: string | null, payload: FarmDeliveryInput) {
   const state = await readPlatformState();
-  requireUser(state, sessionEmail);
   return {
     quote: quoteFarmDelivery(payload),
     snapshot: snapshotFor(state, sessionEmail),
@@ -1173,6 +1195,7 @@ export async function submitSurvey(
 export async function startLiftingApplication(sessionEmail: string | null, payload: {
   estateId: string;
   plotNumber: string;
+  courtId?: string;
   buyerName: string;
   buyerPhone: string;
   buyerAddress: string;
@@ -1186,7 +1209,12 @@ export async function startLiftingApplication(sessionEmail: string | null, paylo
   const { state, result } = await updatePlatformState(async (draft) => {
     const user = requireUser(draft, sessionEmail);
     if (!user.emailVerified) throw new Error("Confirm your email before starting a lifting application.");
-    const match = findApprovedLiftingPlot(draft, String(payload.estateId ?? ""), String(payload.plotNumber ?? ""));
+    const match = findApprovedLiftingPlot(
+      draft,
+      String(payload.estateId ?? ""),
+      String(payload.plotNumber ?? ""),
+      payload.courtId ? String(payload.courtId) : undefined,
+    );
     if (!match) throw new Error("That plot was not found in the selected estate. Check the plot reference or contact DAJEM.");
 
     const buyerName = String(payload.buyerName ?? "").trim().slice(0, 120);
@@ -1213,13 +1241,14 @@ export async function startLiftingApplication(sessionEmail: string | null, paylo
     }
     await assertStoredLiftingDocument(user.email, String(attachment.storagePath ?? ""));
     const safeAttachment = { documentName: "Supporting title document", fileName: String(attachment.fileName ?? "").slice(0, 140), fileSizeKb: Math.max(0, Number(attachment.fileSizeKb ?? 0)), storagePath: String(attachment.storagePath).slice(0, 240) };
+    const locationName = match.subEstate ? `${match.estate.name} - ${match.subEstate.name}` : match.estate.name;
     const request: SurveyRequest = {
       id: makeId("LIFT"),
       applicationNumber: makeId("APP"),
       userName: buyerName,
       userEmail: user.email,
       userPhone: buyerPhone,
-      location: match.estate.name,
+      location: locationName,
       serviceType: "Lifting (Extraction from Layout)",
       description: `Plot ${match.plot.number} in ${match.plot.layout}; ${match.plot.areaSqm} sq.m. Seller/donor: ${sellerName}. Identity and ownership authorization are pending verification.`,
       billingType: "Change of Title",
@@ -1230,7 +1259,9 @@ export async function startLiftingApplication(sessionEmail: string | null, paylo
       date: formatDate(),
       lifting: {
         estateId: match.estate.id,
-        estateName: match.estate.name,
+        estateName: locationName,
+        courtId: match.subEstate?.id,
+        courtName: match.subEstate?.name,
         plotNumber: match.plot.number,
         layout: match.plot.layout,
         areaSqm: match.plot.areaSqm,
@@ -1247,8 +1278,8 @@ export async function startLiftingApplication(sessionEmail: string | null, paylo
       },
     };
     draft.surveys.unshift(request);
-    draft.communicationLogs.unshift(buildEmailLog(user.email, "Lifting application received", `Your lifting application ${request.applicationNumber} for ${match.estate.name}, plot ${match.plot.number}, has been received. Identity and owner authorization are not yet verified.`));
-    appendAuditLog(draft, { actor: user, action: "lifting.started", detail: `${request.applicationNumber}: ${match.estate.name}, plot ${match.plot.number}; declaration lifting-declaration-v1` });
+    draft.communicationLogs.unshift(buildEmailLog(user.email, "Lifting application received", `Your lifting application ${request.applicationNumber} for ${locationName}, plot ${match.plot.number}, has been received. Identity and owner authorization are not yet verified.`));
+    appendAuditLog(draft, { actor: user, action: "lifting.started", detail: `${request.applicationNumber}: ${locationName}, plot ${match.plot.number}; declaration lifting-declaration-v1` });
     return request;
   });
   return { snapshot: snapshotFor(state, sessionEmail), message: "Lifting application received; verification is pending.", applicationNumber: result.applicationNumber };
@@ -1732,14 +1763,17 @@ export async function upsertSurveyService(
 
 export async function createPaymentIntent(
   sessionEmail: string | null,
-  options: { provider?: PaymentProvider; purpose?: PaymentPurpose; propertyListingId?: string; delivery?: FarmDeliveryInput } = {},
+  options: { provider?: PaymentProvider; purpose?: PaymentPurpose; propertyListingId?: string; delivery?: FarmDeliveryInput; items?: CartItem[] } = {},
 ) {
   const { result, state } = await updatePlatformState(async (draft) => {
-    const user = requireUser(draft, sessionEmail);
+    const user = sessionEmail ? draft.users.find((entry) => normalizeEmail(entry.email) === normalizeEmail(sessionEmail)) : null;
     const provider = options.provider ?? "flutterwave";
     const purpose = options.purpose ?? "farm-order";
 
     if (purpose === "property-listing-fee") {
+      if (!user) {
+        throw new Error("Sign in before paying property listing fees.");
+      }
       const propertyListingId = String(options.propertyListingId ?? "").trim();
       const listing = draft.propertyListings.find((entry) => entry.id === propertyListingId);
       if (!listing || normalizeEmail(listing.submittedByEmail ?? "") !== normalizeEmail(user.email)) {
@@ -1779,13 +1813,26 @@ export async function createPaymentIntent(
       return intent;
     }
 
-    const cart = draft.carts[user.email] ?? [];
+    let rawItems: CartItem[] = [];
+    let customerEmail: string;
 
-    if (cart.length === 0) {
+    if (user) {
+      rawItems = draft.carts[user.email] ?? [];
+      customerEmail = user.email;
+    } else {
+      rawItems = options.items ?? [];
+      const guestEmail = String(options.delivery?.email ?? "").trim();
+      if (!guestEmail || !guestEmail.includes("@")) {
+        throw new Error("Enter a valid email address for delivery confirmation.");
+      }
+      customerEmail = guestEmail;
+    }
+
+    if (rawItems.length === 0) {
       throw new Error("Your cart is empty.");
     }
 
-    const items = cart.map((cartItem) => {
+    const items = rawItems.map((cartItem) => {
       const quantity = positiveWholeNumber(cartItem.quantity, "Cart quantity");
       const inventoryItem = draft.inventory.find((item) => item.productId === cartItem.productId);
       if (!inventoryItem || inventoryItem.availableUnits < quantity) {
@@ -1822,7 +1869,7 @@ export async function createPaymentIntent(
     const amount = items.reduce((total, item) => total + item.price * item.quantity, 0) + (delivery?.fee ?? 0);
     const intent: PaymentIntent = {
       txRef: `DJM-${randomUUID()}`,
-      userEmail: user.email,
+      userEmail: customerEmail,
       amount,
       currency: "NGN",
       items,
@@ -1847,9 +1894,8 @@ export async function createPaymentIntent(
 
 export async function getPaymentIntent(sessionEmail: string | null, txRef: string) {
   const state = await readPlatformState();
-  const user = requireUser(state, sessionEmail);
   return state.paymentIntents.find((intent) => (
-    intent.txRef === txRef && normalizeEmail(intent.userEmail) === normalizeEmail(user.email)
+    intent.txRef === txRef && (!sessionEmail || normalizeEmail(intent.userEmail) === normalizeEmail(sessionEmail))
   )) ?? null;
 }
 
@@ -1878,10 +1924,9 @@ export async function completePaymentIntent(
   },
 ) {
   const { result, state } = await updatePlatformState((draft) => {
-    const user = requireUser(draft, sessionEmail);
     const intent = draft.paymentIntents.find((entry) => entry.txRef === payload.txRef);
     if (!intent) throw new Error("Payment session not found.");
-    if (normalizeEmail(intent.userEmail) !== normalizeEmail(user.email)) {
+    if (sessionEmail && normalizeEmail(intent.userEmail) !== normalizeEmail(sessionEmail)) {
       throw new Error("This payment session belongs to another account.");
     }
 
@@ -1926,7 +1971,9 @@ export async function completePaymentIntent(
 
     draft.orders.unshift(order);
     if (intent.purpose === "farm-order") {
-      draft.carts[intent.userEmail] = [];
+      if (draft.carts[intent.userEmail]) {
+        draft.carts[intent.userEmail] = [];
+      }
 
       if (stockAvailable) {
         for (const item of intent.items) {
@@ -1940,7 +1987,7 @@ export async function completePaymentIntent(
     if (listing) {
       listing.agentListingPaymentStatus = "Paid";
       draft.communicationLogs.unshift(buildEmailLog(
-        listing.submittedByEmail ?? user.email,
+        listing.submittedByEmail ?? intent.userEmail,
         "Agent contact details activated",
         `Your listing fee for ${listing.title} was confirmed. Your contact details can appear once the listing is approved.`,
       ));
@@ -1948,7 +1995,7 @@ export async function completePaymentIntent(
 
     if (requiresReview) {
       draft.communicationLogs.unshift(buildEmailLog(
-        user.email,
+        intent.userEmail,
         "Paid order needs DAJEM support",
         `Your payment for order ${order.invoiceNumber} was confirmed, but fulfilment needs manual review. DAJEM support will contact you.`,
       ));
@@ -1964,6 +2011,6 @@ export async function completePaymentIntent(
       ? "Payment confirmed. Your order needs manual review; DAJEM support will contact you."
       : result.purpose === "property-listing-fee"
       ? "Listing fee paid. Your contact details will appear after admin approval."
-      : "Order paid and added to your dashboard.",
+      : "Order paid and confirmed.",
   };
 }

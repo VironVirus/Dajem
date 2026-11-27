@@ -112,6 +112,8 @@ export function Header({ activeApp, onCartClick }: HeaderProps) {
 
   React.useEffect(() => {
     setCurrentOrigin(window.location.origin);
+    const capacitor = (window as Window & { Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string } }).Capacitor;
+    if (!capacitor?.isNativePlatform?.() || capacitor.getPlatform?.() !== "android") return;
     const params = new URLSearchParams(window.location.search);
     const vcParam = Number(params.get("vc") || "0");
     const storedVc = Number(window.localStorage.getItem("dajem_native_vc") || "0");
@@ -180,18 +182,35 @@ export function Header({ activeApp, onCartClick }: HeaderProps) {
         setOpenMenu(null);
         setMobileCompaniesOpen(false);
         setPaletteOpen(false);
+        setUpdateModalOpen(false);
       }
+    };
+    const handleNativeBack = (event: Event) => {
+      const openDialog = document.querySelector('[role="dialog"][data-state="open"], dialog[open]');
+      if (openDialog) {
+        event.preventDefault();
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+        return;
+      }
+      if (!openMenu && !mobileCompaniesOpen && !paletteOpen && !updateModalOpen) return;
+      event.preventDefault();
+      setOpenMenu(null);
+      setMobileCompaniesOpen(false);
+      setPaletteOpen(false);
+      setUpdateModalOpen(false);
     };
     const handlePointerDown = (event: MouseEvent) => {
       if (!menuRef.current?.contains(event.target as Node)) setOpenMenu(null);
     };
     window.addEventListener("keydown", handleKeyboard);
+    window.addEventListener("dajem:native-back", handleNativeBack);
     document.addEventListener("mousedown", handlePointerDown);
     return () => {
       window.removeEventListener("keydown", handleKeyboard);
+      window.removeEventListener("dajem:native-back", handleNativeBack);
       document.removeEventListener("mousedown", handlePointerDown);
     };
-  }, []);
+  }, [openMenu, mobileCompaniesOpen, paletteOpen, updateModalOpen]);
 
   const apps = getCompanyLinks(activeApp, currentOrigin).map((company) => ({ ...company, ...appVisuals[company.id] }));
   const currentApp = apps.find((app) => app.id === activeApp) ?? apps[0];

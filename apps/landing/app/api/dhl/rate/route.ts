@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readSessionEmail } from "@repo/ui/lib/server/session";
 
 export const dynamic = "force-dynamic";
 
@@ -130,6 +131,9 @@ async function requestLiveDhlRate(destination: { city: string; postalCode: strin
 export async function POST(request: NextRequest) {
   try {
     assertSameOrigin(request);
+    if (!await readSessionEmail(request)) {
+      return NextResponse.json({ error: "Sign in to request a delivery rate." }, { status: 401 });
+    }
     const payload = await request.json();
     const zone = normalizeText(payload?.zone) as DeliveryZone;
     const destination = {
