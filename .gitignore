@@ -12,7 +12,6 @@ env.hostinger
 *.log
 *.xlsx
 *.xls
-packages/ui/src/lib/lifting-estates.json
 
 # Android & iOS local build artifacts
 android/build/
