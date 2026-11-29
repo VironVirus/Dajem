@@ -89,6 +89,7 @@ interface DajemContextValue {
     summary: string;
     highlights?: string[];
     imageUrl?: string;
+    imageUrls?: string[];
     agentCompany?: string;
     requestContactPublication?: boolean;
   }) => Promise<{ listing?: PropertyListing }>;
@@ -149,6 +150,7 @@ interface DajemContextValue {
     size: number;
     featured?: boolean;
     imageUrl?: string;
+    imageUrls?: string[];
     imageBg?: string;
     summary: string;
     highlights?: string[];

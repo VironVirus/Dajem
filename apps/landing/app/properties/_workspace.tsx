@@ -33,9 +33,13 @@ import {
   Bath,
   BedDouble,
   Building,
+  Camera,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Home,
+  ImagePlus,
   LayoutDashboard,
   ListFilter,
   MapPin,
@@ -43,7 +47,9 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  Star,
   Tag,
+  X,
 } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 
@@ -83,6 +89,21 @@ function propertyGroupLabel(group: HomesListingGroup | undefined, type: Property
 
 function residenceTypeLabel(type: ResidenceType | undefined) {
   return residenceTypeOptions.find((entry) => entry.value === type)?.label;
+}
+
+const MAX_GALLERY_PHOTOS = 6;
+
+function propertyGallery(property: PropertyListing): string[] {
+  const seen = new Set<string>();
+  const urls: string[] = [];
+  for (const candidate of [...(property.imageUrls ?? []), ...(property.imageUrl ? [property.imageUrl] : [])]) {
+    const cleaned = candidate.trim();
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    urls.push(cleaned);
+    if (urls.length >= MAX_GALLERY_PHOTOS) break;
+  }
+  return urls;
 }
 
 const homesNavItems = [
@@ -129,10 +150,14 @@ export default function RealEstatePage() {
   const [selectedPrice, setSelectedPrice] = React.useState<string>("all");
   const [filtersExpanded, setFiltersExpanded] = React.useState(false);
   const [activeProperty, setActiveProperty] = React.useState<PropertyListing | null>(null);
+  const [activePhotoIndex, setActivePhotoIndex] = React.useState(0);
+  const touchStartX = React.useRef<number | null>(null);
   const [bidSuccess, setBidSuccess] = React.useState(false);
   const [listSubmitted, setListSubmitted] = React.useState(false);
   const [pendingListing, setPendingListing] = React.useState<PropertyListing | null>(null);
   const [listingPaymentError, setListingPaymentError] = React.useState<string | null>(null);
+  const [photoUploadError, setPhotoUploadError] = React.useState<string | null>(null);
+  const [uploadingPhotos, setUploadingPhotos] = React.useState(false);
   const [listingProofPath, setListingProofPath] = React.useState("");
   const [bidForm, setBidForm] = React.useState({ amount: "", notes: "" });
   const [listingForm, setListingForm] = React.useState({
@@ -149,6 +174,7 @@ export default function RealEstatePage() {
     summary: "",
     highlights: "",
     imageUrl: "",
+    imageUrls: [] as string[],
     agentCompany: "",
     requestContactPublication: true,
   });
@@ -206,6 +232,11 @@ export default function RealEstatePage() {
     event.preventDefault();
     if (!requireAuth("signup", "/properties/submit")) return;
 
+    const combinedGallery = Array.from(new Set([
+      ...listingForm.imageUrls,
+      ...(listingForm.imageUrl.trim() ? [listingForm.imageUrl.trim()] : []),
+    ])).slice(0, MAX_GALLERY_PHOTOS);
+
     const result = await submitPropertyListing({
       title: listingForm.title,
       location: listingForm.location,
@@ -219,13 +250,15 @@ export default function RealEstatePage() {
       baths: listingForm.baths ? Number(listingForm.baths) : undefined,
       summary: listingForm.summary,
       highlights: listingForm.highlights.split(",").map((item) => item.trim()).filter(Boolean),
-      imageUrl: listingForm.imageUrl || undefined,
+      imageUrl: combinedGallery[0] || undefined,
+      imageUrls: combinedGallery.length > 0 ? combinedGallery : undefined,
       agentCompany: listingForm.agentCompany || undefined,
       requestContactPublication: listingForm.requestContactPublication,
     });
 
     setPendingListing(result.listing ?? null);
     setListSubmitted(!listingForm.requestContactPublication);
+    setPhotoUploadError(null);
     setListingForm({
       title: "",
       location: "",
@@ -240,21 +273,97 @@ export default function RealEstatePage() {
       summary: "",
       highlights: "",
       imageUrl: "",
+      imageUrls: [],
       agentCompany: "",
       requestContactPublication: true,
     });
   };
 
-  const uploadPropertyImage = async (file: File) => {
+  const uploadPropertyImages = async (files: FileList) => {
     if (!requireAuth("signup", "/properties/submit")) return;
-    if (file.size > 5 * 1024 * 1024) throw new Error("Image must be 5MB or less.");
-    const formData = new FormData();
-    formData.append("scope", "property");
-    formData.append("file", file);
-    const response = await fetch("/api/storage/images", { method: "POST", credentials: "include", body: formData });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data?.error ?? "Image upload failed.");
-    setListingForm((current) => ({ ...current, imageUrl: data.imageUrl }));
+    setPhotoUploadError(null);
+    const remainingSlots = MAX_GALLERY_PHOTOS - listingForm.imageUrls.length;
+    if (remainingSlots <= 0) {
+      setPhotoUploadError(`You can upload up to ${MAX_GALLERY_PHOTOS} photos per property.`);
+      return;
+    }
+
+    const selectedFiles = Array.from(files).slice(0, remainingSlots);
+    if (files.length > remainingSlots) {
+      setPhotoUploadError(`Only ${remainingSlots} more photo${remainingSlots === 1 ? "" : "s"} can be added (maximum ${MAX_GALLERY_PHOTOS}).`);
+    }
+
+    setUploadingPhotos(true);
+    try {
+      const uploadedUrls: string[] = [];
+      for (const file of selectedFiles) {
+        if (file.size > 5 * 1024 * 1024) {
+          throw new Error(`${file.name} exceeds the 5MB limit.`);
+        }
+        const formData = new FormData();
+        formData.append("scope", "property");
+        formData.append("file", file);
+        const response = await fetch("/api/storage/images", { method: "POST", credentials: "include", body: formData });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data?.error ?? "Image upload failed.");
+        if (typeof data.imageUrl === "string" && data.imageUrl) {
+          uploadedUrls.push(data.imageUrl);
+        }
+      }
+
+      if (uploadedUrls.length > 0) {
+        setListingForm((current) => {
+          const nextGallery = Array.from(new Set([...current.imageUrls, ...uploadedUrls])).slice(0, MAX_GALLERY_PHOTOS);
+          return {
+            ...current,
+            imageUrls: nextGallery,
+            imageUrl: nextGallery[0] ?? current.imageUrl,
+          };
+        });
+      }
+    } catch (error) {
+      setPhotoUploadError(error instanceof Error ? error.message : "Image upload failed.");
+    } finally {
+      setUploadingPhotos(false);
+    }
+  };
+
+  const addManualPhotoUrl = () => {
+    const trimmed = listingForm.imageUrl.trim();
+    if (!trimmed) return;
+    if (listingForm.imageUrls.length >= MAX_GALLERY_PHOTOS) {
+      setPhotoUploadError(`Maximum ${MAX_GALLERY_PHOTOS} photos per property.`);
+      return;
+    }
+    setPhotoUploadError(null);
+    setListingForm((current) => {
+      const nextGallery = Array.from(new Set([...current.imageUrls, trimmed])).slice(0, MAX_GALLERY_PHOTOS);
+      return { ...current, imageUrls: nextGallery, imageUrl: "" };
+    });
+  };
+
+  const setCoverPhoto = (url: string) => {
+    setListingForm((current) => {
+      const nextGallery = [url, ...current.imageUrls.filter((item) => item !== url)];
+      return { ...current, imageUrls: nextGallery, imageUrl: nextGallery[0] ?? "" };
+    });
+  };
+
+  const removeGalleryPhoto = (url: string) => {
+    setListingForm((current) => {
+      const nextGallery = current.imageUrls.filter((item) => item !== url);
+      return {
+        ...current,
+        imageUrls: nextGallery,
+        imageUrl: current.imageUrl === url ? (nextGallery[0] ?? "") : current.imageUrl,
+      };
+    });
+  };
+
+  const openPropertyDetail = (property: PropertyListing) => {
+    setActiveProperty(property);
+    setActivePhotoIndex(0);
+    setBidForm({ amount: String(property.price), notes: "" });
   };
 
   const payListingFee = async () => {
@@ -505,18 +614,39 @@ export default function RealEstatePage() {
               {filteredProperties.map((property) => {
                 const listedBy = property.agentName ?? property.submittedByName ?? profile.displayName;
                 const isOfficial = !(property.isExternalSubmission ?? Boolean(property.submittedByEmail));
+                const gallery = propertyGallery(property);
+                const coverUrl = gallery[0] ?? property.imageUrl;
                 return (
                 <Card key={property.id} className="group relative flex h-full flex-col overflow-hidden transition-all duration-300 hover:shadow-lg">
                   <div
-                    className={`flex h-56 flex-col justify-between rounded-t-xl border-b bg-gradient-to-br bg-cover bg-center p-4 ${property.imageBg}`}
-                    style={property.imageUrl ? { backgroundImage: `linear-gradient(180deg, rgba(15,23,42,.38) 0%, rgba(15,23,42,.08) 50%, rgba(15,23,42,.55) 100%), url(${property.imageUrl})` } : undefined}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => openPropertyDetail(property)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        openPropertyDetail(property);
+                      }
+                    }}
+                    className={`flex h-56 cursor-pointer flex-col justify-between rounded-t-xl border-b bg-gradient-to-br bg-cover bg-center p-4 ${property.imageBg}`}
+                    style={coverUrl ? { backgroundImage: `linear-gradient(180deg, rgba(15,23,42,.42) 0%, rgba(15,23,42,.08) 50%, rgba(15,23,42,.6) 100%), url(${coverUrl})` } : undefined}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <Badge variant="default" className={property.type === "sale" ? "bg-primary text-white" : "bg-blue-600 text-white"}>
                         {propertyGroupLabel(property.listingGroup, property.type)}
                       </Badge>
-                      <div className="flex items-center gap-1.5">
-                        {isOfficial && <Badge className="bg-blue-600 text-white">Official</Badge>}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {isOfficial ? (
+                          <Badge className="inline-flex items-center gap-1 bg-blue-600 text-white">
+                            <ShieldCheck className="h-3 w-3" />
+                            Verified Official
+                          </Badge>
+                        ) : (
+                          <Badge className="inline-flex items-center gap-1 bg-emerald-600 text-white">
+                            <ShieldCheck className="h-3 w-3" />
+                            Verified Listing
+                          </Badge>
+                        )}
                         {property.featured && (
                           <Badge className="border-transparent bg-amber-500 text-white hover:bg-amber-600">
                             Featured
@@ -524,15 +654,23 @@ export default function RealEstatePage() {
                         )}
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <div className="flex w-max items-center gap-1.5 rounded-full bg-background/95 px-2.5 py-1 text-xs font-semibold text-foreground shadow-sm">
-                        <Tag className="h-3 w-3 text-blue-500" />
-                        <span className="capitalize">{property.category}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex w-max items-center gap-1.5 rounded-full bg-background/95 px-2.5 py-1 text-xs font-semibold text-foreground shadow-sm">
+                          <Tag className="h-3 w-3 text-blue-500" />
+                          <span className="capitalize">{property.category}</span>
+                        </div>
+                        {property.residenceType && (
+                          <p className="w-max rounded-full bg-background/95 px-2.5 py-1 text-xs font-bold text-foreground shadow-sm">
+                            {residenceTypeLabel(property.residenceType)}
+                          </p>
+                        )}
                       </div>
-                      {property.residenceType && (
-                        <p className="w-max rounded-full bg-background/95 px-2.5 py-1 text-xs font-bold text-foreground shadow-sm">
-                          {residenceTypeLabel(property.residenceType)}
-                        </p>
+                      {gallery.length > 1 && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-950/75 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-sm">
+                          <Camera className="h-3 w-3" />
+                          {gallery.length} photos
+                        </span>
                       )}
                     </div>
                   </div>
@@ -574,10 +712,7 @@ export default function RealEstatePage() {
                   <div className="border-t border-border/50 p-5">
                     <Button
                       className="w-full bg-primary font-semibold text-white hover:bg-primary/95"
-                      onClick={() => {
-                        setActiveProperty(property);
-                        setBidForm({ amount: String(property.price), notes: "" });
-                      }}
+                      onClick={() => openPropertyDetail(property)}
                     >
                       View Details & Submit Bid
                     </Button>
@@ -669,13 +804,108 @@ export default function RealEstatePage() {
                     <Input id="p-baths" type="number" value={listingForm.baths} onChange={(event) => setListingForm((current) => ({ ...current, baths: event.target.value }))} />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="p-image">Image URL</Label>
-                    <Input id="p-image" value={listingForm.imageUrl} onChange={(event) => setListingForm((current) => ({ ...current, imageUrl: event.target.value }))} />
+                    <Label htmlFor="p-company">Agency / company</Label>
+                    <Input id="p-company" value={listingForm.agentCompany} onChange={(event) => setListingForm((current) => ({ ...current, agentCompany: event.target.value }))} />
                   </div>
                 </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5"><Label htmlFor="p-image-file">Property image (max 5MB)</Label><Input id="p-image-file" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadPropertyImage(file).catch((error) => setListingPaymentError(error instanceof Error ? error.message : "Image upload failed.")); }} /></div>
-                  <div className="space-y-1.5"><Label htmlFor="p-company">Agency / company</Label><Input id="p-company" value={listingForm.agentCompany} onChange={(event) => setListingForm((current) => ({ ...current, agentCompany: event.target.value }))} /></div>
+
+                <div className="space-y-3 rounded-2xl border border-border bg-muted/20 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <Label htmlFor="p-image-file" className="inline-flex items-center gap-1.5 font-bold text-foreground">
+                        <ImagePlus className="h-4 w-4 text-blue-600" />
+                        Property photos (up to {MAX_GALLERY_PHOTOS})
+                      </Label>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        Upload 1 to {MAX_GALLERY_PHOTOS} JPG, PNG, or WebP images (max 5MB each). Photos are auto-optimized and watermarked.
+                      </p>
+                    </div>
+                    <Badge variant="secondary" className="font-bold">
+                      {listingForm.imageUrls.length} / {MAX_GALLERY_PHOTOS} photos
+                    </Badge>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Input
+                      id="p-image-file"
+                      type="file"
+                      multiple
+                      disabled={uploadingPhotos || listingForm.imageUrls.length >= MAX_GALLERY_PHOTOS}
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={(event) => {
+                        const files = event.target.files;
+                        if (files && files.length > 0) {
+                          void uploadPropertyImages(files);
+                        }
+                        event.target.value = "";
+                      }}
+                    />
+                    <div className="flex gap-2">
+                      <Input
+                        id="p-image"
+                        placeholder="Or paste an image URL..."
+                        value={listingForm.imageUrl}
+                        onChange={(event) => setListingForm((current) => ({ ...current, imageUrl: event.target.value }))}
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={!listingForm.imageUrl.trim() || listingForm.imageUrls.length >= MAX_GALLERY_PHOTOS}
+                        onClick={addManualPhotoUrl}
+                      >
+                        Add
+                      </Button>
+                    </div>
+                  </div>
+
+                  {uploadingPhotos && (
+                    <p className="text-xs font-semibold text-blue-600 dark:text-blue-400">
+                      Uploading and optimizing photos...
+                    </p>
+                  )}
+                  {photoUploadError && (
+                    <p className="rounded-xl bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive">
+                      {photoUploadError}
+                    </p>
+                  )}
+
+                  {listingForm.imageUrls.length > 0 && (
+                    <div className="grid grid-cols-2 gap-3 pt-1 sm:grid-cols-3">
+                      {listingForm.imageUrls.map((url, index) => (
+                        <div key={url} className="group relative overflow-hidden rounded-xl border border-border bg-background">
+                          <img
+                            src={url}
+                            alt={`Property preview ${index + 1}`}
+                            className="h-28 w-full object-cover"
+                          />
+                          <div className="absolute inset-x-1.5 top-1.5 flex items-center justify-between gap-1">
+                            {index === 0 ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white shadow">
+                                <Star className="h-2.5 w-2.5 fill-current" />
+                                Cover
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setCoverPhoto(url)}
+                                className="rounded-full bg-slate-950/75 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-sm transition hover:bg-blue-600"
+                              >
+                                Set Cover
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              aria-label={`Remove photo ${index + 1}`}
+                              onClick={() => removeGalleryPhoto(url)}
+                              className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-950/75 text-white backdrop-blur-sm transition hover:bg-red-600"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="p-desc">Property Description</Label>
@@ -702,28 +932,133 @@ export default function RealEstatePage() {
       <Footer compact />
 
       <Sheet isOpen={activeProperty !== null} onClose={() => setActiveProperty(null)} title={activeProperty?.title ?? "Property Detail"} widthClassName="max-w-2xl">
-        {activeProperty && (
+        {activeProperty && (() => {
+          const gallery = propertyGallery(activeProperty);
+          const safeIndex = gallery.length > 0 ? Math.min(activePhotoIndex, gallery.length - 1) : 0;
+          const activePhoto = gallery[safeIndex];
+          const isOfficial = !(activeProperty.isExternalSubmission ?? Boolean(activeProperty.submittedByEmail));
+          const stepPhoto = (delta: number) => {
+            if (gallery.length <= 1) return;
+            setActivePhotoIndex((current) => (current + delta + gallery.length) % gallery.length);
+          };
+
+          return (
           <div className="space-y-6">
-            <div
-              className={`rounded-2xl border bg-gradient-to-br bg-cover bg-center p-6 ${activeProperty.imageBg}`}
-              style={activeProperty.imageUrl ? { backgroundImage: `linear-gradient(135deg, rgba(255,255,255,.76), rgba(255,255,255,.52)), url(${activeProperty.imageUrl})` } : undefined}
-            >
-              <div className="mb-4 flex items-center justify-between">
-                <Badge variant="default" className={activeProperty.type === "sale" ? "bg-primary text-white" : "bg-blue-600 text-white"}>
-                  {propertyGroupLabel(activeProperty.listingGroup, activeProperty.type)}
-                </Badge>
-                {!(activeProperty.isExternalSubmission ?? Boolean(activeProperty.submittedByEmail)) && <Badge className="bg-blue-600 text-white">Official</Badge>}
-                {activeProperty.featured && <Badge className="bg-amber-500 text-white">Featured</Badge>}
+            <div className="space-y-3">
+              <div
+                className={`relative overflow-hidden rounded-2xl border bg-gradient-to-br ${activeProperty.imageBg} ${activePhoto ? "h-60 sm:h-72 bg-slate-950" : "p-6"}`}
+                onTouchStart={(event) => {
+                  touchStartX.current = event.touches[0]?.clientX ?? null;
+                }}
+                onTouchEnd={(event) => {
+                  if (touchStartX.current === null || gallery.length <= 1) return;
+                  const endX = event.changedTouches[0]?.clientX ?? touchStartX.current;
+                  const diff = touchStartX.current - endX;
+                  touchStartX.current = null;
+                  if (Math.abs(diff) >= 40) {
+                    stepPhoto(diff > 0 ? 1 : -1);
+                  }
+                }}
+              >
+                {activePhoto && (
+                  <img
+                    src={activePhoto}
+                    alt={`${activeProperty.title} — photo ${safeIndex + 1} of ${gallery.length}`}
+                    className="h-full w-full object-cover"
+                  />
+                )}
+                {activePhoto && (
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-slate-950/35" />
+                )}
+
+                <div className={`${activePhoto ? "absolute inset-x-3 top-3" : "mb-4"} flex flex-wrap items-center justify-between gap-2`}>
+                  <Badge variant="default" className={activeProperty.type === "sale" ? "bg-primary text-white" : "bg-blue-600 text-white"}>
+                    {propertyGroupLabel(activeProperty.listingGroup, activeProperty.type)}
+                  </Badge>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isOfficial ? (
+                      <Badge className="inline-flex items-center gap-1 bg-blue-600 text-white">
+                        <ShieldCheck className="h-3 w-3" />
+                        Verified Official
+                      </Badge>
+                    ) : (
+                      <Badge className="inline-flex items-center gap-1 bg-emerald-600 text-white">
+                        <ShieldCheck className="h-3 w-3" />
+                        Verified Listing
+                      </Badge>
+                    )}
+                    {activeProperty.featured && <Badge className="bg-amber-500 text-white">Featured</Badge>}
+                  </div>
+                </div>
+
+                {gallery.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      aria-label="Previous photo"
+                      onClick={() => stepPhoto(-1)}
+                      className="absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-slate-950/70 text-white shadow-md backdrop-blur-sm transition hover:bg-slate-950"
+                    >
+                      <ChevronLeft className="h-5 w-5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Next photo"
+                      onClick={() => stepPhoto(1)}
+                      className="absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-slate-950/70 text-white shadow-md backdrop-blur-sm transition hover:bg-slate-950"
+                    >
+                      <ChevronRight className="h-5 w-5" />
+                    </button>
+                    <div className="absolute inset-x-3 bottom-3 flex items-center justify-between">
+                      <div className="flex items-center gap-1.5">
+                        {gallery.map((photoUrl, index) => (
+                          <button
+                            key={photoUrl}
+                            type="button"
+                            aria-label={`View photo ${index + 1}`}
+                            onClick={() => setActivePhotoIndex(index)}
+                            className={`h-2 rounded-full transition-all ${index === safeIndex ? "w-5 bg-white" : "w-2 bg-white/55 hover:bg-white/80"}`}
+                          />
+                        ))}
+                      </div>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-slate-950/75 px-2.5 py-0.5 text-xs font-bold text-white backdrop-blur-sm">
+                        <Camera className="h-3 w-3" />
+                        {safeIndex + 1} / {gallery.length}
+                      </span>
+                    </div>
+                  </>
+                )}
               </div>
-              <p className="text-3xl font-extrabold text-primary dark:text-foreground">
-                {formatCurrency(activeProperty.price)}
-              </p>
-              <p className="mt-3 text-sm text-muted-foreground">{activeProperty.summary}</p>
-              <p className="mt-3 text-xs font-semibold text-muted-foreground">
-                {activeProperty.agentListingPaymentStatus === "Paid" || !(activeProperty.isExternalSubmission ?? Boolean(activeProperty.submittedByEmail))
-                  ? `Listed by ${activeProperty.agentName ?? activeProperty.submittedByName ?? profile.displayName}`
-                  : "External listing - agent contact pending"}
-              </p>
+
+              {gallery.length > 1 && (
+                <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  {gallery.map((photoUrl, index) => (
+                    <button
+                      key={photoUrl}
+                      type="button"
+                      onClick={() => setActivePhotoIndex(index)}
+                      className={`h-14 w-20 shrink-0 overflow-hidden rounded-lg border-2 transition ${index === safeIndex ? "border-blue-600 ring-2 ring-blue-500/30" : "border-transparent opacity-70 hover:opacity-100"}`}
+                    >
+                      <img src={photoUrl} alt={`Thumbnail ${index + 1}`} className="h-full w-full object-cover" />
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="rounded-2xl border bg-muted/20 p-5">
+                <p className="text-3xl font-extrabold text-primary dark:text-foreground">
+                  {formatCurrency(activeProperty.price)}
+                  {(activeProperty.type === "short-let" || activeProperty.type === "hotel") && (
+                    <span className="text-sm font-normal text-muted-foreground"> / night from</span>
+                  )}
+                </p>
+                <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">{activeProperty.summary}</p>
+                <p className="mt-3 text-xs font-semibold text-muted-foreground">
+                  {activeProperty.agentListingPaymentStatus === "Paid" || isOfficial
+                    ? `Listed by ${activeProperty.agentName ?? activeProperty.submittedByName ?? profile.displayName}`
+                    : "Verified external listing — agent contact unlocked upon fee confirmation"}
+                </p>
+              </div>
             </div>
 
             <div className="grid gap-4 md:grid-cols-3">
@@ -812,7 +1147,8 @@ export default function RealEstatePage() {
               </form>
             )}
           </div>
-        )}
+          );
+        })()}
       </Sheet>
 
       <Dialog isOpen={bidSuccess} onClose={() => setBidSuccess(false)} title="Bid Pending Approval">

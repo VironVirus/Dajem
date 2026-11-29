@@ -3,7 +3,7 @@
   "appName": "DAJEM Group",
   "webDir": "apps/landing/out",
   "server": {
-    "url": "https://dajemgroup.com/?v=1.0.4&vc=104",
+    "url": "https://dajemgroup.com/?v=1.0.5&vc=105",
     "cleartext": false,
     "allowNavigation": [
       "dajemgroup.com",

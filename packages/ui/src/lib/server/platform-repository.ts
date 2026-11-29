@@ -35,6 +35,7 @@ import type {
 import { shippingWeightKg } from "../store";
 import { normalizeFarmDeliveryInput, quoteFarmDelivery, type FarmDeliveryInput } from "../farm-delivery";
 import { getIntegrationStatus, getSupabaseAdminClient, getSupabaseAuthClient, getSupabaseMediaBucket, getSupabaseStorageBucket, hashPassword, publicUser, readLiftingCatalogue, readPlatformState, updatePlatformState, writeLiftingCatalogue } from "./platform-backend";
+import { hostingerMediaExists } from "./media-storage";
 import { propertyListingForViewer } from "./public-listing";
 import { mockPaymentsAllowed } from "../payment-policy";
 import { canonicalizeLiftingPlotInput } from "../lifting-estates";
@@ -165,6 +166,45 @@ const farmsImageUrl = "/images/farms-hero-farm-v2.jpg";
 const homesImageUrl = "/images/homes-hero-suite-v2.jpg";
 const orbitalImageUrl = "/images/orbital-hero-field-v2.jpg";
 const PROPERTY_LISTING_FEE = 20000;
+const MAX_PROPERTY_GALLERY_PHOTOS = 6;
+
+function isSafeImageUrl(value: string): boolean {
+  if (!value || value.length > 500) return false;
+  if (value.startsWith("/") && !value.startsWith("//")) return true;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function sanitizePropertyGallery(
+  primaryUrl?: string,
+  extraUrls?: string[],
+  fallback = homesImageUrl,
+): { imageUrl: string; imageUrls: string[] } {
+  const seen = new Set<string>();
+  const gallery: string[] = [];
+  const candidates = [
+    ...(typeof primaryUrl === "string" ? [primaryUrl] : []),
+    ...(Array.isArray(extraUrls) ? extraUrls : []),
+  ];
+
+  for (const candidate of candidates) {
+    const cleaned = String(candidate ?? "").trim();
+    if (!cleaned || !isSafeImageUrl(cleaned) || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    gallery.push(cleaned);
+    if (gallery.length >= MAX_PROPERTY_GALLERY_PHOTOS) break;
+  }
+
+  if (gallery.length === 0) {
+    return { imageUrl: fallback, imageUrls: [fallback] };
+  }
+
+  return { imageUrl: gallery[0]!, imageUrls: gallery };
+}
 
 function getCurrentUser(state: PlatformState, sessionEmail: string | null) {
   if (!sessionEmail) return null;
@@ -1044,6 +1084,7 @@ export async function submitPropertyListing(
     summary: string;
     highlights?: string[];
     imageUrl?: string;
+    imageUrls?: string[];
     agentCompany?: string;
     requestContactPublication?: boolean;
   },
@@ -1060,6 +1101,8 @@ export async function submitPropertyListing(
       throw new Error("Please complete the property submission details.");
     }
 
+    const media = sanitizePropertyGallery(payload.imageUrl, payload.imageUrls, homesImageUrl);
+
     const listing: PropertyListing = {
       id: makeId("PROP"),
       title,
@@ -1074,7 +1117,8 @@ export async function submitPropertyListing(
       size,
       featured: false,
       imageBg: "from-emerald-700/25 to-slate-900/10",
-      imageUrl: payload.imageUrl?.trim() || homesImageUrl,
+      imageUrl: media.imageUrl,
+      imageUrls: media.imageUrls,
       summary,
       highlights: (payload.highlights ?? []).map((item) => String(item).trim()).filter(Boolean).slice(0, 6),
       status: "Pending Approval",
@@ -1654,10 +1698,13 @@ export async function submitPropertyListingPaymentProof(
       throw new Error("Upload a valid payment proof from your account first.");
     }
     if (!localPreview) {
-      const storage = getSupabaseAdminClient();
-      if (!storage) throw new Error("Payment proof storage is not configured.");
-      const { data, error } = await storage.storage.from(getSupabaseMediaBucket()).info(paymentProofPath);
-      if (error || !data) throw new Error("The uploaded payment proof could not be found.");
+      const existsOnHostinger = await hostingerMediaExists(paymentProofPath);
+      if (!existsOnHostinger) {
+        const storage = getSupabaseAdminClient();
+        if (!storage) throw new Error("The uploaded payment proof could not be found.");
+        const { data, error } = await storage.storage.from(getSupabaseMediaBucket()).info(paymentProofPath);
+        if (error || !data) throw new Error("The uploaded payment proof could not be found.");
+      }
     }
     listing.agentPaymentProofPath = paymentProofPath;
     listing.agentListingPaymentStatus = "Payment Submitted";
@@ -1690,6 +1737,7 @@ export async function upsertPropertyListing(
     size: number;
     featured?: boolean;
     imageUrl?: string;
+    imageUrls?: string[];
     imageBg?: string;
     summary: string;
     highlights?: string[];
@@ -1710,6 +1758,11 @@ export async function upsertPropertyListing(
 
     const existing = payload.id ? draft.propertyListings.find((entry) => entry.id === payload.id) : null;
     const previousPrice = existing?.price;
+    const media = sanitizePropertyGallery(
+      payload.imageUrl?.trim() || existing?.imageUrl,
+      payload.imageUrls ?? existing?.imageUrls,
+      homesImageUrl,
+    );
     const next: PropertyListing = {
       id: existing?.id ?? makeId("PROP"),
       title,
@@ -1728,7 +1781,8 @@ export async function upsertPropertyListing(
       size,
       featured: Boolean(payload.featured),
       imageBg: payload.imageBg?.trim() || existing?.imageBg || "from-emerald-700/25 to-slate-900/10",
-      imageUrl: payload.imageUrl?.trim() || existing?.imageUrl || homesImageUrl,
+      imageUrl: media.imageUrl,
+      imageUrls: media.imageUrls,
       summary,
       highlights: (payload.highlights ?? existing?.highlights ?? []).map((item) => String(item).trim()).filter(Boolean).slice(0, 6),
       status: payload.status ?? existing?.status ?? "Approved",

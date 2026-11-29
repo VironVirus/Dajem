@@ -229,10 +229,19 @@ function migrateInventory(inventory: InventoryItem[]) {
 
 function normalizePropertyListings(listings: PropertyListing[]) {
   const list = listings.length > 0 ? listings : seedPropertyListings;
-  return list.map((listing) => ({
-    ...listing,
-    imageUrl: normalizeLegacyImageUrl(listing.imageUrl),
-  }));
+  return list.map((listing) => {
+    const normalizedPrimary = normalizeLegacyImageUrl(listing.imageUrl);
+    const normalizedGallery = Array.isArray(listing.imageUrls)
+      ? listing.imageUrls
+          .map((url) => normalizeLegacyImageUrl(url))
+          .filter((url): url is string => Boolean(url))
+      : undefined;
+    return {
+      ...listing,
+      imageUrl: normalizedPrimary,
+      imageUrls: normalizedGallery && normalizedGallery.length > 0 ? normalizedGallery : undefined,
+    };
+  });
 }
 
 function deriveHomesListingGroup(listing: PropertyListing): NonNullable<PropertyListing["listingGroup"]> {

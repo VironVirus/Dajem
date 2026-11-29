@@ -191,6 +191,7 @@ export interface PropertyListing {
   featured: boolean;
   imageBg: string;
   imageUrl?: string;
+  imageUrls?: string[];
   summary: string;
   highlights: string[];
   status: ApprovalStatus;

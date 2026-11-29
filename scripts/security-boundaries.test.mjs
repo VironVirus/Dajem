@@ -1,10 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { propertyListingForViewer } from "../packages/ui/src/lib/server/public-listing.ts";
 import { mockPaymentsAllowed } from "../packages/ui/src/lib/payment-policy.ts";
 import { assertLegacyLoginAllowed, legacyLoginKey, recordLegacyLoginFailure, clearLegacyLoginFailures } from "../packages/ui/src/lib/server/legacy-login-throttle.ts";
 import { checkRateLimit, clearRateLimitsForTest, clientIpFromHeaders } from "../packages/ui/src/lib/server/rate-limit.ts";
 import { normalizeDeliveryPhone, normalizeFarmDeliveryInput } from "../packages/ui/src/lib/farm-delivery.ts";
+import { hostingerMediaExists, readHostingerMediaFile, resolveSafeMediaPath, validateMediaSegments, writeHostingerMediaFile } from "../packages/ui/src/lib/server/media-storage.ts";
 
 const listing = {
   id: "PROP-TEST", title: "Test property", status: "Approved",
@@ -88,4 +92,49 @@ test("per-IP rate limiter enforces bucket quota and isolates different IPs", () 
   // A different IP is unaffected
   assert.equal(checkRateLimit("test-bucket", "203.0.113.20", { limit: 3, windowMs: 60_000 }).allowed, true);
   clearRateLimitsForTest();
+});
+
+test("Hostinger media storage rejects traversal, invalid scopes, and non-image extensions", () => {
+  assert.deepEqual(validateMediaSegments(["property", "agent-example-com", "12345-abcd.webp"]), {
+    relativePath: "property/agent-example-com/12345-abcd.webp",
+    contentType: "image/webp",
+  });
+  assert.equal(validateMediaSegments(["farm", "admin", "broiler.jpg"])?.contentType, "image/jpeg");
+  assert.equal(validateMediaSegments(["brand", "admin", "logo.png"])?.contentType, "image/png");
+
+  // Reject unsafe scopes, traversal, and active content
+  assert.equal(validateMediaSegments(["private", "agent", "proof.webp"]), null);
+  assert.equal(validateMediaSegments(["property", "..", "etc", "passwd"]), null);
+  assert.equal(validateMediaSegments(["property", "agent", "xss.svg"]), null);
+  assert.equal(validateMediaSegments(["property", "agent", "shell.html"]), null);
+  assert.equal(resolveSafeMediaPath("property/../../etc/passwd.webp"), null);
+});
+
+test("Hostinger media storage writes, checks existence, and serves files from disk", async () => {
+  const prevDir = process.env.DAJEM_MEDIA_DIR;
+  const tempRoot = await mkdtemp(join(tmpdir(), "dajem-media-test-"));
+  process.env.DAJEM_MEDIA_DIR = tempRoot;
+  try {
+    const samplePath = "property/test-agent/sample-photo.webp";
+    const payload = Buffer.from("RIFF\x00\x00\x00\x00WEBPVP8 ");
+    assert.equal(await hostingerMediaExists(samplePath), false);
+    await writeHostingerMediaFile(samplePath, payload);
+    assert.equal(await hostingerMediaExists(samplePath), true);
+
+    const loaded = await readHostingerMediaFile(["property", "test-agent", "sample-photo.webp"]);
+    assert.ok(loaded);
+    assert.equal(loaded.contentType, "image/webp");
+    assert.deepEqual(loaded.bytes, payload);
+  } finally {
+    if (prevDir === undefined) delete process.env.DAJEM_MEDIA_DIR;
+    else process.env.DAJEM_MEDIA_DIR = prevDir;
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test("public property listing projection preserves multi-photo gallery imageUrls", () => {
+  const gallery = ["/api/media/property/agent/1.webp", "/api/media/property/agent/2.webp"];
+  const projected = propertyListingForViewer({ ...listing, imageUrl: gallery[0], imageUrls: gallery }, null);
+  assert.deepEqual(projected.imageUrls, gallery);
+  assert.equal(projected.imageUrl, gallery[0]);
 });

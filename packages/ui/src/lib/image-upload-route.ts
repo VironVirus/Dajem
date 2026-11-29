@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdminClient, getSupabaseMediaBucket, readPlatformState } from "./server/platform-backend";
+import { writeHostingerMediaFile } from "./server/media-storage";
+import { checkRateLimit, clientIpFromHeaders, rateLimitJsonResponse } from "./server/rate-limit";
 import { readSessionEmail } from "./server/session";
 
 export const dynamic = "force-dynamic";
@@ -42,6 +44,11 @@ function watermarkSvg(width: number, height: number) {
 export async function POST(request: NextRequest) {
   try {
     assertSameOrigin(request);
+    const limit = checkRateLimit("image-upload", clientIpFromHeaders(request.headers), { limit: 30, windowMs: 5 * 60_000 });
+    if (!limit.allowed) {
+      return rateLimitJsonResponse(limit.retryAfterSeconds, "Too many image uploads. Please wait a few minutes.");
+    }
+
     const sessionEmail = await readSessionEmail(request);
     if (!sessionEmail) return NextResponse.json({ error: "Please log in before uploading images." }, { status: 401 });
 
@@ -78,17 +85,24 @@ export async function POST(request: NextRequest) {
       .toBuffer();
 
     const path = `${scope}/${safeSegment(sessionEmail)}/${Date.now()}-${randomUUID().slice(0, 8)}.webp`;
-    const supabase = getSupabaseAdminClient();
-    if (!supabase) {
-      if (process.env.NODE_ENV === "production") throw new Error("Supabase Storage is required for production image uploads.");
-      return NextResponse.json({ imageUrl: `data:image/webp;base64,${output.toString("base64")}`, storagePath: `local-preview/${path}` });
+
+    // Default to Hostinger persistent disk storage so Supabase storage quota is never overloaded.
+    if (process.env.DAJEM_MEDIA_STORAGE === "supabase") {
+      const supabase = getSupabaseAdminClient();
+      if (!supabase) throw new Error("Supabase Storage is not configured.");
+      const bucket = getSupabaseMediaBucket();
+      const { error } = await supabase.storage.from(bucket).upload(path, output, { contentType: "image/webp", upsert: false });
+      if (error) throw new Error(error.message);
+      const { data } = supabase.storage.from(bucket).getPublicUrl(path);
+      return NextResponse.json({ imageUrl: data.publicUrl, storagePath: path, storage: "supabase" });
     }
 
-    const bucket = getSupabaseMediaBucket();
-    const { error } = await supabase.storage.from(bucket).upload(path, output, { contentType: "image/webp", upsert: false });
-    if (error) throw new Error(error.message);
-    const { data } = supabase.storage.from(bucket).getPublicUrl(path);
-    return NextResponse.json({ imageUrl: data.publicUrl, storagePath: path });
+    await writeHostingerMediaFile(path, output);
+    return NextResponse.json({
+      imageUrl: `/api/media/${path}`,
+      storagePath: path,
+      storage: "hostinger",
+    });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Image upload failed." }, { status: 400 });
   }
