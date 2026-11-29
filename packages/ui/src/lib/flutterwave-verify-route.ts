@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { completePaymentIntent, getPaymentIntent } from "./server/platform-repository";
-import { readSessionEmail } from "./server/session";
+import { hasGuestOrderAccess, readSessionEmail, writeGuestOrderCookie } from "./server/session";
 import { mockPaymentsAllowed } from "./payment-policy";
 
 export const dynamic = "force-dynamic";
@@ -19,12 +19,11 @@ export async function GET(request: NextRequest) {
       throw new Error("Missing transaction reference.");
     }
 
-    if (!sessionEmail) {
-      return NextResponse.json({ error: "Please log in to verify this payment." }, { status: 401 });
-    }
-
     const intent = await getPaymentIntent(sessionEmail, txRef);
     if (!intent) {
+      if (!sessionEmail) {
+        return NextResponse.json({ error: "Please log in to verify this payment." }, { status: 401 });
+      }
       throw new Error("Payment session not found.");
     }
 
@@ -32,24 +31,31 @@ export async function GET(request: NextRequest) {
       if (!mockPaymentsAllowed(process.env.NODE_ENV)) {
         throw new Error("Flutterwave verification is not configured.");
       }
+      if (!sessionEmail && !hasGuestOrderAccess(request, { txRef })) {
+        return NextResponse.json({ error: "Guest verification session expired. Please contact support with your reference." }, { status: 403 });
+      }
 
       const result = await completePaymentIntent(sessionEmail, {
         txRef,
         provider: "Flutterwave Mock",
       });
 
-      return NextResponse.json({
+      const response = NextResponse.json({
         snapshot: result.snapshot,
         message: result.message,
         order: result.order,
       });
+      if (!sessionEmail) {
+        writeGuestOrderCookie(response, request, { txRef, invoiceNumber: result.order.invoiceNumber });
+      }
+      return response;
     }
 
     if (!transactionId) {
       throw new Error("Missing Flutterwave transaction id.");
     }
 
-    const verificationResponse = await fetch(`https://api.flutterwave.com/v3/transactions/${transactionId}/verify`, {
+    const verificationResponse = await fetch(`https://api.flutterwave.com/v3/transactions/${encodeURIComponent(transactionId)}/verify`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${process.env.FLUTTERWAVE_SECRET_KEY}`,
@@ -78,11 +84,15 @@ export async function GET(request: NextRequest) {
       transactionId,
     });
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       snapshot: result.snapshot,
       message: result.message,
       order: result.order,
     });
+    if (!sessionEmail) {
+      writeGuestOrderCookie(response, request, { txRef, invoiceNumber: result.order.invoiceNumber });
+    }
+    return response;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Verification failed.";
     return NextResponse.json({ error: message }, { status: 400 });

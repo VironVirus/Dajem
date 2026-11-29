@@ -40,10 +40,25 @@ export function isFreeEnuguMetropolisDelivery(state: string, localGovernment: st
     && enuguMetropolisLocalGovernments.has(normalizedState(localGovernment));
 }
 
+export function normalizeDeliveryPhone(raw: unknown) {
+  const compact = cleanText(raw, 40).replace(/[\s()-]+/g, "");
+  if (!compact) return "";
+  if (compact.startsWith("00") && /^\d+$/.test(compact.slice(2))) {
+    return `+${compact.slice(2)}`;
+  }
+  if (/^0\d{10}$/.test(compact)) {
+    return `+234${compact.slice(1)}`;
+  }
+  if (/^234\d{10}$/.test(compact)) {
+    return `+${compact}`;
+  }
+  return compact;
+}
+
 export function normalizeFarmDeliveryInput(input: FarmDeliveryInput): FarmDeliveryInput {
   const delivery = {
     recipientName: cleanText(input.recipientName, 120),
-    phone: cleanText(input.phone, 40),
+    phone: normalizeDeliveryPhone(input.phone),
     email: cleanText(input.email, 180).toLowerCase() || undefined,
     address: cleanText(input.address, 240),
     state: cleanText(input.state, 100),
@@ -58,7 +73,7 @@ export function normalizeFarmDeliveryInput(input: FarmDeliveryInput): FarmDelive
     throw new Error("Complete the delivery address before continuing.");
   }
   if (!/^\+[1-9]\d{6,14}$/.test(delivery.phone)) {
-    throw new Error("Enter a valid delivery phone number.");
+    throw new Error("Enter a valid phone number (e.g. 08031234567 or +2348031234567).");
   }
   return delivery;
 }

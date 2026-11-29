@@ -116,6 +116,41 @@ function normalizeFarmDeliverySettings(value: unknown): FarmDeliverySettings {
   };
 }
 
+function normalizeLiftingCatalogue(catalogue: unknown): LiftingCatalogueEstate[] {
+  const candidateList = Array.isArray(catalogue) && catalogue.length > 0 && catalogue.some((e) => e?.id === "nuakh-estate")
+    ? catalogue
+    : (defaultLiftingEstates as LiftingCatalogueEstate[]);
+
+  return (candidateList as LiftingCatalogueEstate[])
+    .filter((estate): estate is LiftingCatalogueEstate => Boolean(estate && typeof estate === "object"))
+    .map((estate) => ({
+      id: String(estate.id ?? "").trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 80),
+      name: String(estate.name ?? "").trim().slice(0, 160),
+      approved: Boolean(estate.approved),
+      subEstates: Array.isArray(estate.subEstates)
+        ? estate.subEstates.map((sub) => ({
+            id: String(sub?.id ?? "").trim(),
+            name: String(sub?.name ?? "").trim(),
+            prefix: typeof sub?.prefix === "string" ? sub.prefix.trim() : undefined,
+            layout: typeof sub?.layout === "string" ? sub.layout.trim() : undefined,
+            plotCount: typeof sub?.plotCount === "number" ? sub.plotCount : undefined,
+          }))
+        : undefined,
+      plots: Array.isArray(estate.plots)
+        ? estate.plots.map((plot) => ({
+            number: String(plot?.number ?? "").trim().slice(0, 80),
+            areaSqm: Number(plot?.areaSqm ?? 0),
+            layout: String(plot?.layout ?? "").trim().slice(0, 120),
+            use: typeof plot?.use === "string" ? plot.use.trim().slice(0, 100) : undefined,
+            excluded: Boolean(plot?.excluded),
+            exclusionReason: typeof plot?.exclusionReason === "string" ? plot.exclusionReason.trim().slice(0, 200) : undefined,
+          })).filter((plot) => plot.number && Number.isFinite(plot.areaSqm) && plot.areaSqm > 0 && plot.layout)
+        : [],
+    }))
+    .filter((estate) => estate.id && estate.name)
+    .slice(0, 100);
+}
+
 function createDefaultState(): PlatformState {
   const admin = createAdminUser();
 
@@ -133,7 +168,7 @@ function createDefaultState(): PlatformState {
     farmDeliverySettings: defaultFarmDeliverySettings(),
     supportTickets: [],
     auditLogs: [],
-    liftingCatalogue: defaultLiftingEstates as LiftingCatalogueEstate[],
+    liftingCatalogue: normalizeLiftingCatalogue(defaultLiftingEstates),
   };
 }
 
@@ -216,41 +251,6 @@ function sanitizeState(raw: unknown): PlatformState {
   const adminExists = adminEmail
     ? users.some((user) => user?.email?.toLowerCase() === adminEmail)
     : true;
-
-function normalizeLiftingCatalogue(catalogue: unknown): LiftingCatalogueEstate[] {
-  const candidateList = Array.isArray(catalogue) && catalogue.length > 0 && catalogue.some((e) => e?.id === "nuakh-estate")
-    ? catalogue
-    : (defaultLiftingEstates as LiftingCatalogueEstate[]);
-
-  return (candidateList as LiftingCatalogueEstate[])
-    .filter((estate): estate is LiftingCatalogueEstate => Boolean(estate && typeof estate === "object"))
-    .map((estate) => ({
-      id: String(estate.id ?? "").trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, 80),
-      name: String(estate.name ?? "").trim().slice(0, 160),
-      approved: Boolean(estate.approved),
-      subEstates: Array.isArray(estate.subEstates)
-        ? estate.subEstates.map((sub) => ({
-            id: String(sub?.id ?? "").trim(),
-            name: String(sub?.name ?? "").trim(),
-            prefix: typeof sub?.prefix === "string" ? sub.prefix.trim() : undefined,
-            layout: typeof sub?.layout === "string" ? sub.layout.trim() : undefined,
-            plotCount: typeof sub?.plotCount === "number" ? sub.plotCount : undefined,
-          }))
-        : undefined,
-      plots: Array.isArray(estate.plots)
-        ? estate.plots.map((plot) => ({
-            number: String(plot?.number ?? "").trim().slice(0, 80),
-            areaSqm: Number(plot?.areaSqm ?? 0),
-            layout: String(plot?.layout ?? "").trim().slice(0, 120),
-            use: typeof plot?.use === "string" ? plot.use.trim().slice(0, 100) : undefined,
-            excluded: Boolean(plot?.excluded),
-            exclusionReason: typeof plot?.exclusionReason === "string" ? plot.exclusionReason.trim().slice(0, 200) : undefined,
-          })).filter((plot) => plot.number && Number.isFinite(plot.areaSqm) && plot.areaSqm > 0 && plot.layout)
-        : [],
-    }))
-    .filter((estate) => estate.id && estate.name)
-    .slice(0, 100);
-}
 
   return {
     users: adminExists || !configuredAdmin ? users : [configuredAdmin, ...users],

@@ -246,6 +246,7 @@ export default function RealEstatePage() {
   };
 
   const uploadPropertyImage = async (file: File) => {
+    if (!requireAuth("signup", "/properties/submit")) return;
     if (file.size > 5 * 1024 * 1024) throw new Error("Image must be 5MB or less.");
     const formData = new FormData();
     formData.append("scope", "property");

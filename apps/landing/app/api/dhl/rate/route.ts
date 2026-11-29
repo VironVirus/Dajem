@@ -131,9 +131,7 @@ async function requestLiveDhlRate(destination: { city: string; postalCode: strin
 export async function POST(request: NextRequest) {
   try {
     assertSameOrigin(request);
-    if (!await readSessionEmail(request)) {
-      return NextResponse.json({ error: "Sign in to request a delivery rate." }, { status: 401 });
-    }
+    const sessionEmail = await readSessionEmail(request);
     const payload = await request.json();
     const zone = normalizeText(payload?.zone) as DeliveryZone;
     const destination = {
@@ -159,6 +157,14 @@ export async function POST(request: NextRequest) {
 
     if (destination.countryCode === "NG" && destination.state.toLowerCase() === "enugu") {
       return NextResponse.json(buildFallbackRate("enugu", "Flat Enugu delivery charge."));
+    }
+
+    // Only query paid live DHL API for authenticated clients; visitors get DAJEM's estimated domestic rate.
+    if (!sessionEmail) {
+      if (zone === "international") {
+        return NextResponse.json({ error: "Sign in to request a live international DHL quote." }, { status: 401 });
+      }
+      return NextResponse.json(buildFallbackRate(zone));
     }
 
     try {

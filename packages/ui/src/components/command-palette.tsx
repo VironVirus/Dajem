@@ -33,6 +33,7 @@ interface CommandItem {
 const commands: CommandItem[] = [
   { label: "DAJEM Group Hub", description: "Corporate portfolio and contact", href: "/", icon: Building2, tone: "bg-slate-900 text-white" },
   { label: "Perimeter survey estimator", description: "Start a live estimate", href: "/survey/estimate", icon: Calculator, tone: "bg-cyan-500 text-white" },
+  { label: "Plot lifting (Nuakh, CLIC & Estates)", description: "Verify estate plot and apply for survey plan lifting", href: "/survey/lifting", icon: Map, tone: "bg-teal-600 text-white" },
   { label: "Survey inquiry desk", description: "Submit documents and a formal request", href: "/survey/inquiry", icon: Map, tone: "bg-sky-600 text-white" },
   { label: "Survey tracker", description: "Follow survey and DHL delivery progress", href: "/survey/tracker", icon: Map, tone: "bg-cyan-700 text-white" },
   { label: "Farm catalogue", description: "Shop livestock, grills, produce, and equipment", href: "/farms/shop", icon: ShoppingBasket, tone: "bg-emerald-600 text-white" },

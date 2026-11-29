@@ -15,7 +15,12 @@ export async function proxy(request: NextRequest) {
   }
 
   const path = request.nextUrl.pathname;
-  if (path === "/access" || path.startsWith("/auth/") || path === "/checkout/callback" || path.startsWith("/api/") || path.startsWith("/_next/") || path.includes(".")) {
+  const requiresSession = path === "/dashboard"
+    || path.startsWith("/dashboard/")
+    || path === "/admin"
+    || path.startsWith("/admin/");
+
+  if (!requiresSession) {
     return NextResponse.next();
   }
 
@@ -27,8 +32,7 @@ export async function proxy(request: NextRequest) {
   }
   if (!sessionEmail) {
     const destination = new URL("/access", request.url);
-    const nextPath = path === "/" ? "/dashboard" : path;
-    destination.searchParams.set("next", `${nextPath}${request.nextUrl.search}`);
+    destination.searchParams.set("next", `${path}${request.nextUrl.search}`);
     return NextResponse.redirect(destination, { headers: { "Cache-Control": "private, no-store" } });
   }
 

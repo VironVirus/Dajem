@@ -221,7 +221,7 @@ export function Header({ activeApp, onCartClick }: HeaderProps) {
   const surveyHref = currentOrigin ? new URL("/survey", currentOrigin).toString() : "/survey";
   const supportHref = currentOrigin ? new URL("/support", currentOrigin).toString() : "/support";
   const groupHref = apps.find((app) => app.id === "landing")?.url ?? "/";
-  const showCartButton = Boolean(activeApp === "poultry" && currentUser && onCartClick);
+  const showCartButton = Boolean(activeApp === "poultry" && onCartClick);
   const notifications = currentUser
     ? snapshot.communicationLogs.filter((log) => log.userEmail?.trim().toLowerCase() === currentUser.email.trim().toLowerCase()).slice(0, 8)
     : [];
@@ -965,7 +965,7 @@ export function Header({ activeApp, onCartClick }: HeaderProps) {
           ) : (
             <button
               type="button"
-              onClick={() => openAuthModal("login")}
+              onClick={() => openAuthModal("login", "/dashboard")}
               className="dajem-dock-item"
               aria-label="Log in to dashboard"
             >

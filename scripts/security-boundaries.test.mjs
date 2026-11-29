@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { propertyListingForViewer } from "../packages/ui/src/lib/server/public-listing.ts";
 import { mockPaymentsAllowed } from "../packages/ui/src/lib/payment-policy.ts";
 import { assertLegacyLoginAllowed, legacyLoginKey, recordLegacyLoginFailure, clearLegacyLoginFailures } from "../packages/ui/src/lib/server/legacy-login-throttle.ts";
+import { normalizeDeliveryPhone, normalizeFarmDeliveryInput } from "../packages/ui/src/lib/farm-delivery.ts";
 
 const listing = {
   id: "PROP-TEST", title: "Test property", status: "Approved",
@@ -48,4 +49,26 @@ test("legacy login is delayed after repeated failures", () => {
   assert.throws(() => assertLegacyLoginAllowed(key), /Too many sign-in attempts/);
   clearLegacyLoginFailures(key);
   assert.doesNotThrow(() => assertLegacyLoginAllowed(key));
+});
+
+test("farm delivery accepts Nigerian local numbers and normalizes to E.164", () => {
+  assert.equal(normalizeDeliveryPhone("0803 123 4567"), "+2348031234567");
+  assert.equal(normalizeDeliveryPhone("2348031234567"), "+2348031234567");
+  assert.equal(normalizeDeliveryPhone("+2348031234567"), "+2348031234567");
+  const normalized = normalizeFarmDeliveryInput({
+    recipientName: "Ada",
+    phone: "0803-123-4567",
+    email: "ada@example.com",
+    address: "12 Independence Layout",
+    state: "Enugu",
+    localGovernment: "Enugu North",
+  });
+  assert.equal(normalized.phone, "+2348031234567");
+  assert.throws(() => normalizeFarmDeliveryInput({
+    recipientName: "Ada",
+    phone: "12345",
+    address: "12 Independence Layout",
+    state: "Enugu",
+    localGovernment: "Enugu North",
+  }), /valid phone number/);
 });

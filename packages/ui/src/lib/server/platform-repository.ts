@@ -75,9 +75,17 @@ function publicAppUrl() {
   return (process.env.DAJEM_PUBLIC_APP_URL?.trim() || "https://dajemgroup.com").replace(/\/$/, "");
 }
 
+function safeReturnPath(rawPath?: string) {
+  const value = String(rawPath ?? "").trim();
+  if (!value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) {
+    return "/dashboard";
+  }
+  return value.slice(0, 240);
+}
+
 function supabaseAuthRedirect(path: string) {
   const url = new URL("/auth/supabase", publicAppUrl());
-  url.searchParams.set("next", path);
+  url.searchParams.set("next", safeReturnPath(path));
   return url.toString();
 }
 
@@ -97,10 +105,14 @@ async function sendAccountEmail(input: { to: string; subject: string; html: stri
   if (!response.ok) throw new Error("We could not send the email right now. Please try again shortly.");
 }
 
-async function sendVerificationEmail(user: Pick<ServerUser, "name" | "email">, rawToken: string) {
+async function sendVerificationEmail(user: Pick<ServerUser, "name" | "email">, rawToken: string, returnUrl?: string) {
   const confirmationUrl = new URL("/auth/verify", publicAppUrl());
   confirmationUrl.searchParams.set("email", user.email);
   confirmationUrl.searchParams.set("token", rawToken);
+  const nextPath = safeReturnPath(returnUrl);
+  if (nextPath !== "/dashboard") {
+    confirmationUrl.searchParams.set("next", nextPath);
+  }
   await sendAccountEmail({
     to: user.email,
     subject: "Verify your DAJEM account",
@@ -193,19 +205,31 @@ function findApprovedLiftingPlot(state: PlatformState, estateId: string, rawPlot
   const canonical = canonicalizeLiftingPlotInput(estateId, rawPlotNumber, courtId);
   if (!estate || !canonical) return null;
 
-  const subEstate = estate.subEstates?.find(
-    (item) => item.id === courtId || item.name.toLowerCase() === courtId?.toLowerCase(),
-  );
+  const hasSubEstates = Boolean(estate.subEstates && estate.subEstates.length > 0);
+  const subEstate = courtId
+    ? estate.subEstates?.find(
+        (item) => item.id === courtId || item.name.toLowerCase() === courtId.toLowerCase(),
+      )
+    : undefined;
 
-  const plot = estate.plots.find((entry) => {
+  // When an estate has sub-estates and the user passed a courtId that doesn't exist, fail closed.
+  if (hasSubEstates && courtId && !subEstate) return null;
+
+  const normalizedRaw = rawPlotNumber.trim().toUpperCase();
+  const scopedPlots = subEstate
+    ? estate.plots.filter((entry) => entry.layout === subEstate.layout || entry.layout === subEstate.name)
+    : estate.plots;
+
+  const plot = scopedPlots.find((entry) => {
     if (entry.excluded) return false;
-    if (subEstate && entry.layout && entry.layout !== subEstate.layout && entry.layout !== subEstate.name) {
-      return false;
-    }
-    return entry.number === canonical || entry.number === rawPlotNumber.trim().toUpperCase();
-  }) ?? estate.plots.find((entry) => entry.number === canonical && !entry.excluded) ?? null;
+    return entry.number.toUpperCase() === canonical.toUpperCase() || entry.number.toUpperCase() === normalizedRaw;
+  }) ?? null;
 
-  return plot ? { estate, plot, subEstate } : null;
+  if (!plot) return null;
+  const resolvedSubEstate = subEstate ?? estate.subEstates?.find(
+    (item) => item.layout === plot.layout || item.name === plot.layout,
+  );
+  return { estate, plot, subEstate: resolvedSubEstate };
 }
 
 export async function listApprovedLiftingEstates(sessionEmail?: string | null) {
@@ -360,9 +384,23 @@ function cloneCartItem(
 function snapshotFor(state: PlatformState, sessionEmail: string | null): DashboardSnapshot {
   const currentUser = getCurrentUser(state, sessionEmail);
   if (!currentUser) {
+    const publicProperties = state.propertyListings
+      .filter((listing) => listing.status === "Approved")
+      .map((listing) => propertyListingForViewer(listing, null));
+
     return {
-      currentUser: null, users: [], cart: [], orders: [], bids: [], surveys: [], inventory: [],
-      propertyListings: [], surveyServices: [], communicationLogs: [], supportTickets: [], auditLogs: [],
+      currentUser: null,
+      users: [],
+      cart: [],
+      orders: [],
+      bids: [],
+      surveys: [],
+      inventory: state.inventory,
+      propertyListings: publicProperties,
+      surveyServices: state.surveyServices.filter((service) => service.status === "Approved"),
+      communicationLogs: [],
+      supportTickets: [],
+      auditLogs: [],
       farmDeliverySettings: state.farmDeliverySettings,
       brandLogoUrl: state.brandLogoUrl,
       integrations: getIntegrationStatus(),
@@ -482,6 +520,7 @@ export async function registerUser(
     state: string;
     localGovernment: string;
     password: string;
+    returnUrl?: string;
   },
 ) {
   const email = normalizeEmail(String(payload.email ?? ""));
@@ -492,6 +531,7 @@ export async function registerUser(
   const stateName = String(payload.state ?? "").trim();
   const localGovernment = String(payload.localGovernment ?? "").trim();
   const password = String(payload.password ?? "").trim();
+  const returnPath = safeReturnPath(payload.returnUrl);
 
   if (!name || !email || !phone || !country || !address || !stateName || !localGovernment || !password) {
     throw new Error("Please complete all signup fields.");
@@ -517,7 +557,7 @@ export async function registerUser(
       password,
       options: {
         data: { name, phone, country, address, state: stateName, local_government: localGovernment },
-        emailRedirectTo: supabaseAuthRedirect("/dashboard"),
+        emailRedirectTo: supabaseAuthRedirect(returnPath),
       },
     });
     if (error || !data.user) throw new Error(error?.message ?? "Unable to create your secure account.");
@@ -582,7 +622,7 @@ export async function registerUser(
     return { user };
   });
 
-  await sendVerificationEmail(result.user, rawToken);
+  await sendVerificationEmail(result.user, rawToken, returnPath);
 
   return {
     sessionEmail: null,
@@ -591,14 +631,15 @@ export async function registerUser(
   };
 }
 
-export async function resendVerificationEmail(payload: { email: string }) {
+export async function resendVerificationEmail(payload: { email: string; returnUrl?: string }) {
   const email = normalizeEmail(payload.email);
+  const returnPath = safeReturnPath(payload.returnUrl);
   if (!email) throw new Error("Enter your email address first.");
   const supabaseAuth = getSupabaseAuthClient();
   const state = await readPlatformState();
   const existingUser = state.users.find((user) => normalizeEmail(user.email) === email);
   if (supabaseAuth && existingUser?.authUserId && !existingUser.emailVerified) {
-    const { error } = await supabaseAuth.auth.resend({ type: "signup", email, options: { emailRedirectTo: supabaseAuthRedirect("/dashboard") } });
+    const { error } = await supabaseAuth.auth.resend({ type: "signup", email, options: { emailRedirectTo: supabaseAuthRedirect(returnPath) } });
     if (error) throw new Error("We could not send the verification email right now. Please try again shortly.");
     return { message: "If that address has an unverified DAJEM account, a verification email has been sent." };
   }
@@ -620,7 +661,7 @@ export async function resendVerificationEmail(payload: { email: string }) {
     return { user };
   });
 
-  if (result.user) await sendVerificationEmail(result.user, rawToken);
+  if (result.user) await sendVerificationEmail(result.user, rawToken, returnPath);
   return { message: "If that address has an unverified DAJEM account, a verification email has been sent." };
 }
 
@@ -1231,7 +1272,13 @@ export async function startLiftingApplication(sessionEmail: string | null, paylo
     if (normalizeEmail(declarationName) !== normalizeEmail(buyerName)) {
       throw new Error("Type your purchaser name exactly in the declaration.");
     }
-    if (draft.surveys.some((entry) => entry.lifting?.estateId === match.estate.id && entry.lifting.plotNumber === match.plot.number && entry.status !== "Rejected" && entry.status !== "Completed & Sent")) {
+    if (draft.surveys.some((entry) => (
+      entry.lifting?.estateId === match.estate.id
+      && entry.lifting.plotNumber === match.plot.number
+      && entry.lifting.layout === match.plot.layout
+      && entry.status !== "Rejected"
+      && entry.status !== "Completed & Sent"
+    ))) {
       throw new Error("This plot already has an active lifting application. Contact DAJEM if you believe this is an error.");
     }
 
@@ -1870,6 +1917,7 @@ export async function createPaymentIntent(
     const intent: PaymentIntent = {
       txRef: `DJM-${randomUUID()}`,
       userEmail: customerEmail,
+      isGuest: !user,
       amount,
       currency: "NGN",
       items,
@@ -1894,9 +1942,16 @@ export async function createPaymentIntent(
 
 export async function getPaymentIntent(sessionEmail: string | null, txRef: string) {
   const state = await readPlatformState();
-  return state.paymentIntents.find((intent) => (
-    intent.txRef === txRef && (!sessionEmail || normalizeEmail(intent.userEmail) === normalizeEmail(sessionEmail))
-  )) ?? null;
+  return state.paymentIntents.find((intent) => {
+    if (intent.txRef !== txRef) return false;
+    if (sessionEmail) return normalizeEmail(intent.userEmail) === normalizeEmail(sessionEmail);
+    return Boolean(intent.isGuest);
+  }) ?? null;
+}
+
+export async function getOrderByInvoiceNumber(invoiceNumber: string) {
+  const state = await readPlatformState();
+  return state.orders.find((order) => order.invoiceNumber === invoiceNumber) ?? null;
 }
 
 // Used only after Flutterwave has signed the webhook and the transaction is re-verified server-side.
@@ -1926,8 +1981,12 @@ export async function completePaymentIntent(
   const { result, state } = await updatePlatformState((draft) => {
     const intent = draft.paymentIntents.find((entry) => entry.txRef === payload.txRef);
     if (!intent) throw new Error("Payment session not found.");
-    if (sessionEmail && normalizeEmail(intent.userEmail) !== normalizeEmail(sessionEmail)) {
-      throw new Error("This payment session belongs to another account.");
+    if (sessionEmail) {
+      if (normalizeEmail(intent.userEmail) !== normalizeEmail(sessionEmail)) {
+        throw new Error("This payment session belongs to another account.");
+      }
+    } else if (!intent.isGuest) {
+      throw new Error("Sign in to complete this payment session.");
     }
 
     if (payload.provider === "Flutterwave Mock" && !mockPaymentsAllowed(process.env.NODE_ENV)) {
@@ -2012,5 +2071,51 @@ export async function completePaymentIntent(
       : result.purpose === "property-listing-fee"
       ? "Listing fee paid. Your contact details will appear after admin approval."
       : "Order paid and confirmed.",
+  };
+}
+
+export async function submitBulkFarmQuote(
+  sessionEmail: string | null,
+  payload: {
+    name: string;
+    email: string;
+    phone: string;
+    category: string;
+    notes: string;
+  },
+) {
+  const name = String(payload.name ?? "").trim().slice(0, 120);
+  const email = normalizeEmail(String(payload.email ?? ""));
+  const phone = String(payload.phone ?? "").trim().slice(0, 40);
+  const category = String(payload.category ?? "").trim().slice(0, 80);
+  const notes = String(payload.notes ?? "").trim().slice(0, 2000);
+
+  if (!name || !email || !email.includes("@") || !phone || !notes) {
+    throw new Error("Please complete all quotation fields before submitting.");
+  }
+
+  const { state } = await updatePlatformState((draft) => {
+    const user = sessionEmail ? draft.users.find((entry) => normalizeEmail(entry.email) === normalizeEmail(sessionEmail)) : null;
+    draft.supportTickets.unshift({
+      id: makeId("BULK"),
+      userEmail: user?.email ?? email,
+      userName: user?.name ?? name,
+      category: "Order & Delivery",
+      subject: `Bulk Farm Quote: ${category || "Commercial Supply"}`,
+      message: `Contact: ${name} (${phone}, ${email})\nCategory: ${category || "General"}\nDetails: ${notes}`,
+      status: "Open",
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    });
+    draft.communicationLogs.unshift(buildEmailLog(
+      user?.email ?? email,
+      "Bulk farm quotation request received",
+      `Your commercial quotation request for ${category || "DAJEM Farms supply"} has been logged. Our Farms desk will respond shortly.`,
+    ));
+  });
+
+  return {
+    snapshot: snapshotFor(state, sessionEmail),
+    message: "Bulk quotation request logged for DAJEM Farms review.",
   };
 }

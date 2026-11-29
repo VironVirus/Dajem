@@ -15,6 +15,7 @@ import {
   updateBrandLogo,
   removeCartItem,
   submitBid,
+  submitBulkFarmQuote,
   submitPropertyListing,
   submitPropertyListingPaymentProof,
   submitSurvey,
@@ -129,6 +130,8 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(await quoteFarmDeliveryForCheckout(sessionEmail, payload));
       case "create-support-ticket":
         return NextResponse.json(await createSupportTicket(sessionEmail, payload));
+      case "submit-bulk-farm-quote":
+        return NextResponse.json(await submitBulkFarmQuote(sessionEmail, payload));
       case "submit-bid":
         return NextResponse.json(await submitBid(sessionEmail, payload));
       case "submit-property-listing":

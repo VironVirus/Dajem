@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createPaymentIntent, completePaymentIntent } from "./server/platform-repository";
-import { readSessionEmail } from "./server/session";
+import { readSessionEmail, writeGuestOrderCookie } from "./server/session";
 import { mockPaymentsAllowed } from "./payment-policy";
 
 export const dynamic = "force-dynamic";
@@ -54,7 +54,7 @@ export async function POST(request: NextRequest) {
         provider: "Flutterwave Mock",
       });
 
-      return NextResponse.json({
+      const mockResponse = NextResponse.json({
         snapshot: result.snapshot,
         message: "Simulated checkout completed.",
         order: result.order,
@@ -64,6 +64,13 @@ export async function POST(request: NextRequest) {
           txRef: intent.txRef,
         },
       });
+      if (!sessionEmail) {
+        writeGuestOrderCookie(mockResponse, request, {
+          txRef: intent.txRef,
+          invoiceNumber: intent.invoiceNumber,
+        });
+      }
+      return mockResponse;
     }
 
     const callbackUrl = buildCallbackUrl(request);
@@ -78,6 +85,8 @@ export async function POST(request: NextRequest) {
         redirect_url: callbackUrl,
         customer: {
           email: customerEmail,
+          phonenumber: intent.delivery?.phone,
+          name: intent.delivery?.recipientName,
         },
         customizations: {
           title: intent.app === "homes" ? "DAJEM Homes Payment" : "DAJEM Farms Payment",
@@ -92,7 +101,7 @@ export async function POST(request: NextRequest) {
       throw new Error(paymentPayload?.message ?? "Unable to initialize Flutterwave checkout.");
     }
 
-    return NextResponse.json({
+    const redirectResponse = NextResponse.json({
       snapshot,
       message: "Redirecting to Flutterwave checkout.",
       payment: {
@@ -102,6 +111,13 @@ export async function POST(request: NextRequest) {
         checkoutUrl: paymentPayload?.data?.link,
       },
     });
+    if (!sessionEmail) {
+      writeGuestOrderCookie(redirectResponse, request, {
+        txRef: intent.txRef,
+        invoiceNumber: intent.invoiceNumber,
+      });
+    }
+    return redirectResponse;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Checkout failed.";
     return NextResponse.json({ error: message }, { status: 400 });

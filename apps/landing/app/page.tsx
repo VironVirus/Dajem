@@ -25,6 +25,7 @@ const subsidiaries = [
     icon: Compass,
     quickLinks: [
       { label: "Estimate", href: "/survey/estimate" },
+      { label: "Plot Lifting", href: "/survey/lifting" },
       { label: "Book & Papers", href: "/survey/inquiry" },
       { label: "Track DHL", href: "/survey/tracker" },
     ],

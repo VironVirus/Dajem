@@ -371,6 +371,7 @@ export interface SupportTicket {
 export interface PaymentIntent {
   txRef: string;
   userEmail: string;
+  isGuest?: boolean;
   amount: number;
   currency: string;
   items: CartItem[];

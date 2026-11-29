@@ -45,22 +45,40 @@ export function canonicalizeLiftingPlotInput(estateId: string, rawValue: string,
   if (estateId === "nuakh-estate") {
     const court = NUAKH_COURT_CONFIG.find((item) => item.id === courtId || item.name.toLowerCase() === courtId?.toLowerCase());
     if (court) {
-      // If user typed secondary plots like UT/1, C/1, P/1, O/S 1
+      // Secondary/public plots like UT/1, C/1, P/1, O/S 1, CR/1, SECURITY POST (SP)
       if (/^(?:UT|C|P|OS|O\/S|CR|EO|SP|S\/P|E\/O)[\s\-/]?\d+/i.test(cleaned)) {
-        return cleaned.replace(/\s+/g, " ");
+        const osMatch = /^(?:OS|O\/S)[\s\-/]*(\d+[A-Z]?)$/i.exec(cleaned);
+        if (osMatch) return `O/S ${osMatch[1]}`;
+        const slashMatch = /^(UT|C|P|CR|EO)[\s\-/]*(\d+[A-Z]?)$/i.exec(cleaned);
+        if (slashMatch) return `${slashMatch[1]}/${slashMatch[2]}`;
+        return cleaned;
       }
 
-      // Check if user already typed the prefix (e.g. A-1, A1, A 1, PE-181, PE181, DAJ-1592, etc.)
-      const prefixRegex = new RegExp(`^${court.prefix}[\\s\\-]?([0-9]+[A-Z]?)$`, "i");
+      // Special OAG I aliases: OAG I-1051, OAG I 1051, OAG1-1051, OAGI-1051
+      if (court.id === "oag-i") {
+        const oagMatch = /^OAG\s*[I1][\s\-]?([0-9]+[A-Z]?)$/i.exec(cleaned);
+        if (oagMatch) return `OAG I-${oagMatch[1]}`;
+      }
+
+      // Check if user already typed the court prefix (e.g. A-1, A1, A 1, PE-181, DAJ-1592)
+      const escapedPrefix = court.prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const prefixRegex = new RegExp(`^${escapedPrefix}[\\s\\-]?([0-9]+[A-Z]?)$`, "i");
       const match = prefixRegex.exec(cleaned);
       if (match) {
         return `${court.prefix}-${match[1]}`;
       }
 
-      // If user typed bare number or number with letter (e.g. "1" or "113A" or "1592")
+      // Bare number or number with letter (e.g. "1" or "113A" or "1592")
       if (/^[0-9]+[A-Z]?$/i.test(cleaned)) {
         return `${court.prefix}-${cleaned}`;
       }
+    }
+  }
+
+  if (estateId === "capitol-hills-villa-resort" || estateId === "capitol-hills-villa-&-resort") {
+    const capMatch = /^(B|WO|WS|J|OG|C|M|PH)[\s\-]?([0-9]+[A-Z]?)$/i.exec(cleaned);
+    if (capMatch) {
+      return `${capMatch[1]}-${capMatch[2]}`;
     }
   }
 

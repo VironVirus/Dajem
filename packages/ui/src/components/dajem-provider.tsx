@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useRouter } from "next/navigation";
 import { AuthModal } from "./auth-modal";
 import type {
   BidStatus,
@@ -63,6 +64,7 @@ interface DajemContextValue {
   removeCartItem: (productId: string, variant?: { variantKey?: string }) => Promise<void>;
   clearCart: () => Promise<void>;
   quoteFarmDelivery: (payload: FarmDeliveryInput) => Promise<FarmDeliveryQuote>;
+  submitBulkFarmQuote: (payload: { name: string; email: string; phone: string; category: string; notes: string }) => Promise<void>;
   createSupportTicket: (payload: { category: SupportTicketCategory; subject: string; message: string; orderId?: string }) => Promise<void>;
   updateSupportTicket: (payload: { ticketId: string; status: SupportTicketStatus; adminNote?: string }) => Promise<void>;
   submitBid: (payload: {
@@ -229,6 +231,7 @@ async function fetchSnapshot() {
 }
 
 export function DajemProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const [snapshot, setSnapshot] = React.useState<DashboardSnapshot>(emptySnapshot);
   const [isBootstrapping, setIsBootstrapping] = React.useState(true);
   const [busyAction, setBusyAction] = React.useState<string | null>(null);
@@ -238,15 +241,19 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
   const [authNotice, setAuthNotice] = React.useState<string | null>(null);
   const [mfaRequired, setMfaRequired] = React.useState(false);
   const [authReturnUrl, setAuthReturnUrl] = React.useState<string | null>(null);
-  const [guestCart, setGuestCart] = React.useState<CartItem[]>(() => {
-    if (typeof window === "undefined") return [];
+  const [guestCart, setGuestCart] = React.useState<CartItem[]>([]);
+
+  React.useEffect(() => {
     try {
       const raw = localStorage.getItem("dajem_guest_cart");
-      return raw ? JSON.parse(raw) : [];
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setGuestCart(parsed as CartItem[]);
+      }
     } catch {
-      return [];
+      // Ignore malformed localStorage entries
     }
-  });
+  }, []);
 
   const saveGuestCart = React.useCallback((next: CartItem[]) => {
     setGuestCart(next);
@@ -423,9 +430,13 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
       if (targetUrl.pathname === currentPath && targetUrl.search === window.location.search) {
         return;
       }
+      if (targetUrl.origin === window.location.origin) {
+        router.push(`${targetUrl.pathname}${targetUrl.search}${targetUrl.hash}`);
+        return;
+      }
       window.location.assign(targetUrl.toString());
     }
-  }, [authReturnUrl, guestCart, postAction, saveGuestCart]);
+  }, [authReturnUrl, guestCart, postAction, router, saveGuestCart]);
 
   const register = React.useCallback(async (payload: {
     name: string;
@@ -437,14 +448,26 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
     localGovernment: string;
     password: string;
   }) => {
-    const result = await postAction("register", payload);
+    let returnUrl = authReturnUrl ?? undefined;
+    if (!returnUrl && typeof window !== "undefined") {
+      try {
+        returnUrl = sessionStorage.getItem("dajem_auth_return_url") ?? undefined;
+      } catch {}
+    }
+    const result = await postAction("register", { ...payload, returnUrl });
     setAuthNotice(result.message ?? "Check your email to verify your account before signing in.");
-  }, [postAction]);
+  }, [authReturnUrl, postAction]);
 
   const resendVerification = React.useCallback(async (email: string) => {
-    const result = await postAction("resend-verification", { email });
+    let returnUrl = authReturnUrl ?? undefined;
+    if (!returnUrl && typeof window !== "undefined") {
+      try {
+        returnUrl = sessionStorage.getItem("dajem_auth_return_url") ?? undefined;
+      } catch {}
+    }
+    const result = await postAction("resend-verification", { email, returnUrl });
     setAuthNotice(result.message ?? "Check your email for a new verification link.");
-  }, [postAction]);
+  }, [authReturnUrl, postAction]);
 
   const finishSupabaseLogin = React.useCallback(async (accessToken: string) => {
     const data = await postAction("complete-supabase-auth", { accessToken });
@@ -507,8 +530,12 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === "undefined") return;
 
     const resolvedTarget = new URL(targetUrl, window.location.origin);
+    if (resolvedTarget.origin === window.location.origin) {
+      router.push(`${resolvedTarget.pathname}${resolvedTarget.search}${resolvedTarget.hash}`);
+      return;
+    }
     window.location.assign(resolvedTarget.toString());
-  }, []);
+  }, [router]);
 
   const startPaymentCheckout = React.useCallback(async (
     provider: PaymentProvider,
@@ -565,13 +592,16 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
       if (data.snapshot) {
         setSnapshot(data.snapshot as DashboardSnapshot);
       }
+      if (!snapshot.currentUser && data.order) {
+        saveGuestCart([]);
+      }
       return {
         order: data.order as Order | undefined,
       };
     } finally {
       setBusyAction(null);
     }
-  }, []);
+  }, [saveGuestCart, snapshot.currentUser]);
 
   const effectiveCart = snapshot.currentUser ? snapshot.cart : guestCart;
   const effectiveSnapshot = React.useMemo(() => {
@@ -673,6 +703,9 @@ export function DajemProvider({ children }: { children: React.ReactNode }) {
     quoteFarmDelivery: async (payload) => {
       const result = await postAction("quote-farm-delivery", payload) as unknown as { quote: FarmDeliveryQuote };
       return result.quote as FarmDeliveryQuote;
+    },
+    submitBulkFarmQuote: async (payload) => {
+      await postAction("submit-bulk-farm-quote", payload);
     },
     createSupportTicket: async (payload) => {
       await postAction("create-support-ticket", payload);

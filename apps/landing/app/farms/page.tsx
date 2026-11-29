@@ -129,14 +129,22 @@ export default function PoultryPage() {
     openAuthModal,
     quoteFarmDelivery,
     removeCartItem,
-    requireAuth,
     startPaymentCheckout,
+    submitBulkFarmQuote,
     updateCartItem,
   } = useDajem();
   const [searchTerm, setSearchTerm] = React.useState("");
   const [selectedCategory, setSelectedCategory] = React.useState<string>("all");
   const [cartOpen, setCartOpen] = React.useState(false);
   const [bulkSent, setBulkSent] = React.useState(false);
+  const [bulkError, setBulkError] = React.useState<string | null>(null);
+  const [bulkForm, setBulkForm] = React.useState({
+    name: "",
+    email: "",
+    phone: "",
+    category: "livestock-bulk",
+    notes: "",
+  });
   const [lastOrder, setLastOrder] = React.useState<(typeof snapshot.orders)[number] | null>(null);
   const [checkoutError, setCheckoutError] = React.useState<string | null>(null);
   const [invoiceOpen, setInvoiceOpen] = React.useState(false);
@@ -642,22 +650,61 @@ export default function PoultryPage() {
                   <h3 className="text-2xl font-bold text-primary dark:text-foreground">Request Commercial Farm Quotation</h3>
               </div>
 
-              <form onSubmit={(event) => { event.preventDefault(); setBulkSent(true); }} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <form
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  setBulkError(null);
+                  try {
+                    await submitBulkFarmQuote({
+                      name: bulkForm.name || currentUser?.name || "",
+                      email: bulkForm.email || currentUser?.email || "",
+                      phone: bulkForm.phone || currentUser?.phone || "",
+                      category: bulkForm.category,
+                      notes: bulkForm.notes,
+                    });
+                    setBulkSent(true);
+                    setBulkForm({ name: "", email: "", phone: "", category: "livestock-bulk", notes: "" });
+                  } catch (error) {
+                    setBulkError(error instanceof Error ? error.message : "Unable to submit quotation request.");
+                  }
+                }}
+                className="grid grid-cols-1 gap-4 sm:grid-cols-2"
+              >
                 <div className="space-y-1.5">
                   <Label htmlFor="b-name">Contact Person</Label>
-                  <Input id="b-name" required />
+                  <Input
+                    id="b-name"
+                    required
+                    value={bulkForm.name || currentUser?.name || ""}
+                    onChange={(event) => setBulkForm((current) => ({ ...current, name: event.target.value }))}
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="b-email">Email Address</Label>
-                  <Input id="b-email" type="email" required />
+                  <Input
+                    id="b-email"
+                    type="email"
+                    required
+                    value={bulkForm.email || currentUser?.email || ""}
+                    onChange={(event) => setBulkForm((current) => ({ ...current, email: event.target.value }))}
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="b-phone">Phone Number</Label>
-                  <Input id="b-phone" type="tel" required />
+                  <Input
+                    id="b-phone"
+                    type="tel"
+                    required
+                    placeholder="e.g. 08031234567"
+                    value={bulkForm.phone || currentUser?.phone || ""}
+                    onChange={(event) => setBulkForm((current) => ({ ...current, phone: event.target.value }))}
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Select
                     label="Desired Product Category"
+                    value={bulkForm.category}
+                    onChange={(event) => setBulkForm((current) => ({ ...current, category: event.target.value }))}
                     options={[
                       { value: "livestock-bulk", label: "Livestock Supply" },
                       { value: "grills-bulk", label: "Chicken and Fish Grills" },
@@ -671,11 +718,22 @@ export default function PoultryPage() {
                 </div>
                 <div className="space-y-1.5 sm:col-span-2">
                   <Label htmlFor="b-notes">Delivery Location & Special Instructions</Label>
-                  <Textarea id="b-notes" required rows={4} />
+                  <Textarea
+                    id="b-notes"
+                    required
+                    rows={4}
+                    value={bulkForm.notes}
+                    onChange={(event) => setBulkForm((current) => ({ ...current, notes: event.target.value }))}
+                  />
                 </div>
+                {bulkError && (
+                  <p role="alert" className="sm:col-span-2 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+                    {bulkError}
+                  </p>
+                )}
                 <div className="mt-2 sm:col-span-2">
-                  <Button type="submit" className="w-full bg-emerald-500 font-semibold text-white hover:bg-emerald-600">
-                    Submit Bulk Quotation Request
+                  <Button type="submit" disabled={isBusy} className="w-full bg-emerald-500 font-semibold text-white hover:bg-emerald-600">
+                    {isBusy ? "Submitting..." : "Submit Bulk Quotation Request"}
                   </Button>
                 </div>
               </form>
@@ -902,7 +960,7 @@ export default function PoultryPage() {
                     required
                     value={deliveryDetails.phone}
                     onChange={(event) => setDeliveryDetails((current) => ({ ...current, phone: event.target.value }))}
-                    placeholder="Phone number"
+                    placeholder="e.g. 08031234567 or +2348031234567"
                   />
                 </div>
               </div>
@@ -1011,7 +1069,9 @@ export default function PoultryPage() {
             <div className="space-y-2">
               <p className="text-lg font-semibold text-foreground">Checkout completed</p>
               <p className="text-sm text-muted-foreground">
-                Your shared DAJEM order has been saved and is now visible in the dashboard.
+                {currentUser
+                  ? "Your shared DAJEM order has been saved and is now visible in the dashboard."
+                  : "Your order has been confirmed. Download your PDF invoice and receipt below, or create an account to save your delivery details for next time."}
               </p>
             </div>
             <div className="rounded-lg bg-muted p-4 text-left text-xs font-mono">
@@ -1032,18 +1092,41 @@ export default function PoultryPage() {
                 </div>
               ))}
             </div>
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <Button
-                className="w-full bg-primary text-white"
-                onClick={() => void navigateToUrl("/dashboard")}
+            <div className="grid grid-cols-2 gap-2">
+              <a
+                href={`/api/invoice?number=${encodeURIComponent(lastOrder.invoiceNumber)}`}
+                className="inline-flex min-h-10 items-center justify-center rounded-xl border px-3 text-xs font-bold text-foreground hover:bg-accent"
               >
-                Open Dashboard
-              </Button>
-              <Button variant="outline" className="w-full" onClick={printInvoice}>
-                Print Invoice
-              </Button>
+                Invoice PDF
+              </a>
+              <a
+                href={`/api/invoice?number=${encodeURIComponent(lastOrder.invoiceNumber)}&kind=receipt`}
+                className="inline-flex min-h-10 items-center justify-center rounded-xl border px-3 text-xs font-bold text-foreground hover:bg-accent"
+              >
+                Receipt PDF
+              </a>
+            </div>
+            <div className="flex flex-col gap-3 sm:flex-row">
+              {currentUser ? (
+                <Button
+                  className="w-full bg-primary text-white"
+                  onClick={() => void navigateToUrl("/dashboard#billing")}
+                >
+                  Open Dashboard
+                </Button>
+              ) : (
+                <Button
+                  className="w-full bg-primary text-white"
+                  onClick={() => {
+                    setLastOrder(null);
+                    openAuthModal("signup", "/farms");
+                  }}
+                >
+                  Save Details (Create Account)
+                </Button>
+              )}
               <Button variant="outline" className="w-full" onClick={() => setLastOrder(null)}>
-                Stay Here
+                Continue Shopping
               </Button>
             </div>
           </div>

@@ -11,7 +11,16 @@ export async function GET(request: NextRequest) {
       email: url.searchParams.get("email") ?? "",
       token: url.searchParams.get("token") ?? "",
     });
-    const redirect = NextResponse.redirect(new URL("/dashboard?verified=1", request.url));
+    const rawNext = url.searchParams.get("next") ?? "";
+    let destination = new URL("/dashboard?verified=1", request.url);
+    if (rawNext.startsWith("/") && !rawNext.startsWith("//") && !rawNext.startsWith("/\\")) {
+      const candidate = new URL(rawNext, request.url);
+      if (candidate.origin === url.origin && candidate.pathname !== "/access") {
+        candidate.searchParams.set("verified", "1");
+        destination = candidate;
+      }
+    }
+    const redirect = NextResponse.redirect(destination);
     await writeSessionCookie(redirect, result.sessionEmail);
     return redirect;
   } catch {

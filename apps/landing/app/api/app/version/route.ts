@@ -8,7 +8,7 @@ export async function GET() {
     versionCode: 103,
     minSupportedVersion: "1.0.0",
     apkUrl: "/downloads/dajem-app.apk",
-    apkSize: "22 MB",
+    apkSize: "7.5 MB",
     releasedAt: "2026-11-11T18:00:00Z",
     releaseNotes: [
       "Rebuilt native launcher icon & splash screen with the official DAJEM logo",

@@ -1,7 +1,7 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { NextRequest } from "next/server";
-import { getSnapshot } from "@repo/ui/lib/server/platform-repository";
-import { readSessionEmail } from "@repo/ui/lib/server/session";
+import { getOrderByInvoiceNumber, getSnapshot } from "@repo/ui/lib/server/platform-repository";
+import { hasGuestOrderAccess, readSessionEmail } from "@repo/ui/lib/server/session";
 
 export const dynamic = "force-dynamic";
 
@@ -10,15 +10,24 @@ const pdfText = (value: string) => value.normalize("NFKD").replace(/[^\x20-\x7E]
 
 export async function GET(request: NextRequest) {
   const email = await readSessionEmail(request);
-  if (!email) return new Response("Sign in to download your invoice.", { status: 401 });
-
   const number = request.nextUrl.searchParams.get("number") ?? "";
   if (!/^(?:DS|DF|DH)\d{14}$/.test(number)) return new Response("Invoice not found.", { status: 404 });
   const kind = request.nextUrl.searchParams.get("kind") === "receipt" ? "receipt" : "invoice";
 
-  const snapshot = await getSnapshot(email);
-  const order = snapshot.orders.find((entry) => entry.invoiceNumber === number);
-  if (!order || order.userEmail.trim().toLowerCase() !== email.trim().toLowerCase()) {
+  let order;
+  if (email) {
+    const snapshot = await getSnapshot(email);
+    const found = snapshot.orders.find((entry) => entry.invoiceNumber === number);
+    if (found && found.userEmail.trim().toLowerCase() === email.trim().toLowerCase()) {
+      order = found;
+    }
+  } else if (hasGuestOrderAccess(request, { invoiceNumber: number })) {
+    order = await getOrderByInvoiceNumber(number) ?? undefined;
+  } else {
+    return new Response("Sign in to download your invoice.", { status: 401 });
+  }
+
+  if (!order) {
     return new Response("Invoice not found.", { status: 404 });
   }
   if (kind === "receipt" && order.paymentStatus !== "Paid") return new Response("A receipt is available after payment is confirmed.", { status: 409 });

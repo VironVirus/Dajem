@@ -7,14 +7,17 @@ export const dynamic = "force-dynamic";
 const pdfText = (value: string) => value.normalize("NFKD").replace(/[^\x20-\x7E]/g, "?");
 
 export async function GET(request: NextRequest) {
-  const email = await readSessionEmail(request);
-  if (!email) return new Response("Sign in to download the form.", { status: 401 });
-
   const applicationNumber = request.nextUrl.searchParams.get("application") ?? "";
   const blank = request.nextUrl.searchParams.get("blank") === "1";
-  const snapshot = await getSnapshot(email);
-  const survey = blank ? undefined : snapshot.surveys.find((entry) => entry.applicationNumber === applicationNumber && entry.lifting);
-  if (!blank && !survey) return new Response("Lifting application not found.", { status: 404 });
+
+  let survey;
+  if (!blank) {
+    const email = await readSessionEmail(request);
+    if (!email) return new Response("Sign in to download your application form.", { status: 401 });
+    const snapshot = await getSnapshot(email);
+    survey = snapshot.surveys.find((entry) => entry.applicationNumber === applicationNumber && entry.lifting);
+    if (!survey) return new Response("Lifting application not found.", { status: 404 });
+  }
 
   const pdf = await PDFDocument.create();
   const page = pdf.addPage([595, 842]);

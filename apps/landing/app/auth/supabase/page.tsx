@@ -8,7 +8,14 @@ export default function SupabaseAuthCallbackPage() {
 
   React.useEffect(() => {
     const complete = async () => {
-      const next = new URLSearchParams(window.location.search).get("next") || "/dashboard";
+      const rawNext = new URLSearchParams(window.location.search).get("next") || "/dashboard";
+      let next = "/dashboard";
+      if (rawNext.startsWith("/") && !rawNext.startsWith("//") && !rawNext.startsWith("/\\")) {
+        const resolved = new URL(rawNext, window.location.origin);
+        if (resolved.origin === window.location.origin && resolved.pathname !== "/access") {
+          next = `${resolved.pathname}${resolved.search}${resolved.hash}`;
+        }
+      }
       const supabase = getSupabaseBrowserClient();
       if (!supabase) { setMessage("Supabase login is not configured yet. Please contact DAJEM support."); return; }
       const { data, error } = await supabase.auth.getSession();
