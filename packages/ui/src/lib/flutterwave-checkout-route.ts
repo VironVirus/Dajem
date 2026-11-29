@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createPaymentIntent, completePaymentIntent } from "./server/platform-repository";
+import { checkRateLimit, clientIpFromHeaders, rateLimitJsonResponse } from "./server/rate-limit";
 import { readSessionEmail, writeGuestOrderCookie } from "./server/session";
 import { mockPaymentsAllowed } from "./payment-policy";
 
@@ -33,6 +34,10 @@ function assertSameOrigin(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     assertSameOrigin(request);
+    const limit = checkRateLimit("flutterwave-checkout", clientIpFromHeaders(request.headers), { limit: 15, windowMs: 60_000 });
+    if (!limit.allowed) {
+      return rateLimitJsonResponse(limit.retryAfterSeconds, "Too many checkout attempts. Please wait a moment and try again.");
+    }
     const sessionEmail = await readSessionEmail(request);
     const body = await request.json().catch(() => ({}));
     const purpose = body?.purpose === "property-listing-fee" ? "property-listing-fee" : "farm-order";

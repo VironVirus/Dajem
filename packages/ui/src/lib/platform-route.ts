@@ -42,6 +42,7 @@ import {
   writeSessionCookie,
 } from "./server/session";
 import { assertLegacyLoginAllowed, clearLegacyLoginFailures, legacyLoginKey, recordLegacyLoginFailure } from "./server/legacy-login-throttle";
+import { checkRateLimit, clientIpFromHeaders, rateLimitJsonResponse } from "./server/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -79,6 +80,20 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const action = body?.action as string | undefined;
     const payload = body?.payload ?? {};
+    const ip = clientIpFromHeaders(request.headers);
+
+    const publicActionLimits: Record<string, { limit: number; windowMs: number; message: string }> = {
+      "register": { limit: 8, windowMs: 10 * 60_000, message: "Too many registration attempts. Please try again in a few minutes." },
+      "request-password-reset": { limit: 5, windowMs: 10 * 60_000, message: "Too many password reset requests. Please wait a few minutes." },
+      "resend-verification": { limit: 5, windowMs: 10 * 60_000, message: "Too many verification email requests. Please wait a few minutes." },
+      "submit-bulk-farm-quote": { limit: 5, windowMs: 5 * 60_000, message: "Too many quotation requests. Please wait a few minutes." },
+      "quote-farm-delivery": { limit: 30, windowMs: 60_000, message: "Too many delivery quote requests. Please wait a moment." },
+    };
+    if (action && action in publicActionLimits) {
+      const rule = publicActionLimits[action]!;
+      const limit = checkRateLimit(`platform:${action}`, ip, rule);
+      if (!limit.allowed) return rateLimitJsonResponse(limit.retryAfterSeconds, rule.message);
+    }
 
     switch (action) {
       case "register": {

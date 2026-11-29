@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { usePathname } from "next/navigation";
-import { AnimatePresence, motion } from "framer-motion";
 import {
   Bell,
   Boxes,
@@ -414,31 +413,25 @@ export function Header({ activeApp, onCartClick }: HeaderProps) {
                     )}
                   />
                 </Button>
-                <AnimatePresence>
-                  {openMenu === "ecosystem" && (
-                    <motion.div
-                      role="menu"
-                      className="absolute right-0 top-full z-50 mt-3 w-[34rem] rounded-[1.6rem] border border-border/60 bg-background p-4 shadow-2xl shadow-slate-950/20 dark:border-white/10 dark:bg-slate-950"
-                      initial={{ opacity: 0, y: -8, scale: 0.98 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -8, scale: 0.98 }}
-                      transition={{ type: "spring", stiffness: 420, damping: 30 }}
-                    >
-                      <div className="mb-3.5 flex items-center justify-between px-2 pt-1">
-                        <div>
-                          <p className="text-sm font-bold text-foreground">DAJEM Corporate Ecosystem</p>
-                          <p className="text-xs text-muted-foreground">Unified account, shared records, and connected services.</p>
-                        </div>
-                        <Command className="h-4 w-4 text-muted-foreground" />
+                {openMenu === "ecosystem" && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-full z-50 mt-3 w-[34rem] rounded-[1.6rem] border border-border/60 bg-background p-4 shadow-2xl shadow-slate-950/20 dark:border-white/10 dark:bg-slate-950 animate-in fade-in zoom-in-95 duration-150"
+                  >
+                    <div className="mb-3.5 flex items-center justify-between px-2 pt-1">
+                      <div>
+                        <p className="text-sm font-bold text-foreground">DAJEM Corporate Ecosystem</p>
+                        <p className="text-xs text-muted-foreground">Unified account, shared records, and connected services.</p>
                       </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        {apps.map((app) => (
-                          <AppCard key={app.id} app={app} />
-                        ))}
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                      <Command className="h-4 w-4 text-muted-foreground" />
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      {apps.map((app) => (
+                        <AppCard key={app.id} app={app} />
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Cart Button */}
@@ -476,91 +469,86 @@ export function Header({ activeApp, onCartClick }: HeaderProps) {
                     </span>
                   )}
                 </Button>
-                <AnimatePresence>
-                  {openMenu === "notifications" && (
-                    <motion.div
-                      role="menu"
-                      className="fixed inset-x-4 top-[4.9rem] z-50 max-h-[70vh] overflow-hidden rounded-2xl border border-border bg-background shadow-2xl dark:border-white/10 dark:bg-slate-950 sm:left-auto sm:right-4 sm:w-96 lg:absolute lg:inset-x-auto lg:right-0 lg:top-full lg:mt-3"
-                      initial={{ opacity: 0, y: -8, scale: 0.98 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -8, scale: 0.98 }}
-                    >
-                      <div className="flex items-center justify-between border-b px-4 py-3">
-                        <div>
-                          <p className="text-sm font-bold text-foreground">Notifications</p>
-                          <p className="text-xs text-muted-foreground">Updates about your DAJEM activity</p>
-                        </div>
-                        {unreadNotifications > 0 && (
-                          <button
-                            type="button"
-                            onClick={markNotificationsRead}
-                            className="text-xs font-bold text-primary hover:underline"
-                          >
-                            Mark all read
-                          </button>
-                        )}
+                {openMenu === "notifications" && (
+                  <div
+                    role="menu"
+                    className="fixed inset-x-4 top-[4.9rem] z-50 max-h-[70vh] overflow-hidden rounded-2xl border border-border bg-background shadow-2xl dark:border-white/10 dark:bg-slate-950 sm:left-auto sm:right-4 sm:w-96 lg:absolute lg:inset-x-auto lg:right-0 lg:top-full lg:mt-3 animate-in fade-in zoom-in-95 duration-150"
+                  >
+                    <div className="flex items-center justify-between border-b px-4 py-3">
+                      <div>
+                        <p className="text-sm font-bold text-foreground">Notifications</p>
+                        <p className="text-xs text-muted-foreground">Updates about your DAJEM activity</p>
                       </div>
-                      <div className="max-h-[52vh] overflow-y-auto p-2">
-                        {notifications.length === 0 ? (
-                          <p className="px-3 py-8 text-center text-sm text-muted-foreground">
-                            Your activity updates will appear here.
-                          </p>
-                        ) : (
-                          notifications.map((notification) => {
-                            const unread = Date.parse(notification.createdAt) > readTimestamp;
-                            return (
-                              <button
-                                key={notification.id}
-                                type="button"
-                                onClick={() => {
-                                  markNotificationsRead();
-                                  setOpenMenu(null);
-                                  void navigateToUrl(`${dashboardHref}#notifications`);
-                                }}
+                      {unreadNotifications > 0 && (
+                        <button
+                          type="button"
+                          onClick={markNotificationsRead}
+                          className="text-xs font-bold text-primary hover:underline"
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                    </div>
+                    <div className="max-h-[52vh] overflow-y-auto p-2">
+                      {notifications.length === 0 ? (
+                        <p className="px-3 py-8 text-center text-sm text-muted-foreground">
+                          Your activity updates will appear here.
+                        </p>
+                      ) : (
+                        notifications.map((notification) => {
+                          const unread = Date.parse(notification.createdAt) > readTimestamp;
+                          return (
+                            <button
+                              key={notification.id}
+                              type="button"
+                              onClick={() => {
+                                markNotificationsRead();
+                                setOpenMenu(null);
+                                void navigateToUrl(`${dashboardHref}#notifications`);
+                              }}
+                              className={cn(
+                                "flex w-full gap-3 rounded-xl px-3 py-3 text-left transition hover:bg-accent",
+                                unread && "bg-primary/5",
+                              )}
+                            >
+                              <span
                                 className={cn(
-                                  "flex w-full gap-3 rounded-xl px-3 py-3 text-left transition hover:bg-accent",
-                                  unread && "bg-primary/5",
+                                  "mt-1.5 h-2 w-2 shrink-0 rounded-full",
+                                  unread ? "bg-primary" : "bg-muted-foreground/25",
                                 )}
-                              >
-                                <span
-                                  className={cn(
-                                    "mt-1.5 h-2 w-2 shrink-0 rounded-full",
-                                    unread ? "bg-primary" : "bg-muted-foreground/25",
-                                  )}
-                                />
-                                <span className="min-w-0">
-                                  <span className="block truncate text-sm font-bold text-foreground">
-                                    {notification.subject}
-                                  </span>
-                                  <span className="mt-0.5 block line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                                    {notification.message}
-                                  </span>
-                                  <span className="mt-1 block text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                                    {new Date(notification.createdAt).toLocaleDateString("en-NG", {
-                                      day: "numeric",
-                                      month: "short",
-                                    })}
-                                  </span>
+                              />
+                              <span className="min-w-0">
+                                <span className="block truncate text-sm font-bold text-foreground">
+                                  {notification.subject}
                                 </span>
-                              </button>
-                            );
-                          })
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          markNotificationsRead();
-                          setOpenMenu(null);
-                          void navigateToUrl(`${dashboardHref}#notifications`);
-                        }}
-                        className="w-full border-t px-4 py-3 text-sm font-bold text-primary hover:bg-accent"
-                      >
-                        View notification centre
-                      </button>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                                <span className="mt-0.5 block line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                                  {notification.message}
+                                </span>
+                                <span className="mt-1 block text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                                  {new Date(notification.createdAt).toLocaleDateString("en-NG", {
+                                    day: "numeric",
+                                    month: "short",
+                                  })}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        markNotificationsRead();
+                        setOpenMenu(null);
+                        void navigateToUrl(`${dashboardHref}#notifications`);
+                      }}
+                      className="w-full border-t px-4 py-3 text-sm font-bold text-primary hover:bg-accent"
+                    >
+                      View notification centre
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -619,61 +607,56 @@ export function Header({ activeApp, onCartClick }: HeaderProps) {
                     )}
                   />
                 </Button>
-                <AnimatePresence>
-                  {openMenu === "account" && (
-                    <motion.div
-                      role="menu"
-                      className="absolute right-0 top-full z-50 mt-3 w-64 rounded-2xl border border-border/60 bg-background p-2 shadow-2xl dark:border-white/10 dark:bg-slate-950"
-                      initial={{ opacity: 0, y: -8, scale: 0.98 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -8, scale: 0.98 }}
+                {openMenu === "account" && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-full z-50 mt-3 w-64 rounded-2xl border border-border/60 bg-background p-2 shadow-2xl dark:border-white/10 dark:bg-slate-950 animate-in fade-in zoom-in-95 duration-150"
+                  >
+                    <div className="border-b border-border/50 px-3 py-2.5 mb-1">
+                      <p className="text-xs font-bold text-foreground truncate">{currentUser.name}</p>
+                      <p className="text-[11px] text-muted-foreground truncate">{currentUser.email}</p>
+                      <span className={cn(
+                        "mt-1.5 inline-block rounded-full px-2 py-0.5 text-[9px] font-black uppercase",
+                        currentUser.role === "admin"
+                          ? "bg-primary/10 text-primary"
+                          : currentUser.emailVerified && currentUser.mfaEnabled
+                            ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                            : "bg-amber-500/10 text-amber-800 dark:text-amber-300",
+                      )}>
+                        {currentUser.role === "admin" ? "Enterprise Admin" : currentUser.emailVerified && currentUser.mfaEnabled ? "Verified client" : currentUser.emailVerified ? "Set up two-factor authentication" : "Email not verified"}
+                      </span>
+                    </div>
+                    <a
+                      href={dashboardHref}
+                      onClick={(event) => handleNavigate(event, dashboardHref, () => setOpenMenu(null))}
+                      className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-foreground hover:bg-accent"
                     >
-                      <div className="border-b border-border/50 px-3 py-2.5 mb-1">
-                        <p className="text-xs font-bold text-foreground truncate">{currentUser.name}</p>
-                        <p className="text-[11px] text-muted-foreground truncate">{currentUser.email}</p>
-                        <span className={cn(
-                          "mt-1.5 inline-block rounded-full px-2 py-0.5 text-[9px] font-black uppercase",
-                          currentUser.role === "admin"
-                            ? "bg-primary/10 text-primary"
-                            : currentUser.emailVerified && currentUser.mfaEnabled
-                              ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                              : "bg-amber-500/10 text-amber-800 dark:text-amber-300",
-                        )}>
-                          {currentUser.role === "admin" ? "Enterprise Admin" : currentUser.emailVerified && currentUser.mfaEnabled ? "Verified client" : currentUser.emailVerified ? "Set up two-factor authentication" : "Email not verified"}
-                        </span>
-                      </div>
+                      <LayoutDashboard className="h-4 w-4 text-primary" />
+                      <span>Client Dashboard</span>
+                    </a>
+                    {currentUser.role === "admin" && (
                       <a
-                        href={dashboardHref}
-                        onClick={(event) => handleNavigate(event, dashboardHref, () => setOpenMenu(null))}
+                        href={adminHref}
+                        onClick={(event) => handleNavigate(event, adminHref, () => setOpenMenu(null))}
                         className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-foreground hover:bg-accent"
                       >
-                        <LayoutDashboard className="h-4 w-4 text-primary" />
-                        <span>Client Dashboard</span>
+                        <ShieldCheck className="h-4 w-4 text-emerald-500" />
+                        <span>Admin Centre</span>
                       </a>
-                      {currentUser.role === "admin" && (
-                        <a
-                          href={adminHref}
-                          onClick={(event) => handleNavigate(event, adminHref, () => setOpenMenu(null))}
-                          className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-foreground hover:bg-accent"
-                        >
-                          <ShieldCheck className="h-4 w-4 text-emerald-500" />
-                          <span>Admin Centre</span>
-                        </a>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOpenMenu(null);
-                          void logout();
-                        }}
-                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold text-destructive hover:bg-destructive/10"
-                      >
-                        <LogOut className="h-4 w-4" />
-                        <span>Sign out</span>
-                      </button>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        void logout();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold text-destructive hover:bg-destructive/10"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      <span>Sign out</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -766,23 +749,15 @@ export function Header({ activeApp, onCartClick }: HeaderProps) {
       <div className={cn(updateAvailable && updateInfo ? "h-[8.5rem]" : "h-[6.65rem]", "lg:hidden")} aria-hidden="true" />
 
       {/* Mobile Companies Bottom Sheet */}
-      <AnimatePresence>
-        {mobileCompaniesOpen && (
-          <>
-            <motion.div
-              className="fixed inset-0 z-50 bg-black/65 lg:hidden"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setMobileCompaniesOpen(false)}
-            />
-            <motion.div
-              className="fixed inset-x-3 bottom-[calc(5.5rem+env(safe-area-inset-bottom,12px))] z-50 mx-auto max-w-lg rounded-[2rem] border border-border/70 bg-background p-4 shadow-2xl dark:border-white/10 dark:bg-slate-950 lg:hidden"
-              initial={{ opacity: 0, y: 32, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 24, scale: 0.96 }}
-              transition={{ type: "spring", stiffness: 400, damping: 28 }}
-            >
+      {mobileCompaniesOpen && (
+        <>
+          <div
+            className="fixed inset-0 z-50 bg-black/65 lg:hidden animate-in fade-in duration-150"
+            onClick={() => setMobileCompaniesOpen(false)}
+          />
+          <div
+            className="fixed inset-x-3 bottom-[calc(5.5rem+env(safe-area-inset-bottom,12px))] z-50 mx-auto max-w-lg rounded-[2rem] border border-border/70 bg-background p-4 shadow-2xl dark:border-white/10 dark:bg-slate-950 lg:hidden animate-in fade-in slide-in-from-bottom-4 duration-150"
+          >
               {/* iOS drag pill */}
               <div className="mx-auto -mt-1 mb-3 h-1.5 w-12 rounded-full bg-muted-foreground/30" />
               <div className="mb-3.5 flex items-center justify-between px-1">
@@ -844,10 +819,9 @@ export function Header({ activeApp, onCartClick }: HeaderProps) {
                   <span className="rounded-full bg-emerald-500 px-2.5 py-0.5 text-[10px] font-black text-slate-950">Get APK ▸</span>
                 </a>
               )}
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
+          </div>
+        </>
+      )}
 
       {/* Modern Mobile Bottom Navigation Dock - Native App Floating Island */}
       <nav

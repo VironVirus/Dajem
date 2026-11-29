@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkRateLimit, clientIpFromHeaders, rateLimitJsonResponse } from "@repo/ui/lib/server/rate-limit";
 import { readSessionEmail } from "@repo/ui/lib/server/session";
 
 export const dynamic = "force-dynamic";
@@ -131,6 +132,10 @@ async function requestLiveDhlRate(destination: { city: string; postalCode: strin
 export async function POST(request: NextRequest) {
   try {
     assertSameOrigin(request);
+    const limit = checkRateLimit("dhl-rate", clientIpFromHeaders(request.headers), { limit: 20, windowMs: 60_000 });
+    if (!limit.allowed) {
+      return rateLimitJsonResponse(limit.retryAfterSeconds, "Too many delivery rate requests. Please try again in a minute.");
+    }
     const sessionEmail = await readSessionEmail(request);
     const payload = await request.json();
     const zone = normalizeText(payload?.zone) as DeliveryZone;

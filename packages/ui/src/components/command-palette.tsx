@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import {
   Building2,
   Calculator,
@@ -40,7 +39,6 @@ const commands: CommandItem[] = [
   { label: "Chicken orders", description: "Choose live, processed, grilled, and cut options", href: "/farms/chicken", icon: ShoppingBasket, tone: "bg-emerald-700 text-white" },
   { label: "DAJEM Homes listings", description: "Browse verified homes and hospitality", href: "/properties/listings", icon: House, tone: "bg-blue-700 text-white" },
   { label: "Submit a property", description: "Send a property for verification and approval", href: "/properties/submit", icon: House, tone: "bg-blue-800 text-white" },
-  { label: "Mobile App Design Studio", description: "Interactive Android & iPhone design options for Orbital, Homes & Farms", href: "/mobile-designs", icon: Sparkles, tone: "bg-indigo-600 text-white" },
   { label: "Customer support", description: "Open and track a support ticket", href: "/support", icon: LifeBuoy, tone: "bg-violet-700 text-white" },
 ];
 
@@ -59,6 +57,8 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     return () => window.cancelAnimationFrame(frame);
   }, [open]);
 
+  if (!open) return null;
+
   const matches = commands.filter((item) => {
     const searchable = `${item.label} ${item.description}`.toLowerCase();
     return searchable.includes(query.trim().toLowerCase());
@@ -70,73 +70,62 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   };
 
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          className="fixed inset-0 z-[70] flex items-start justify-center bg-slate-950/60 px-4 pt-[12vh]"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          onMouseDown={() => onOpenChange(false)}
-        >
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            aria-label="DAJEM command palette"
-            className="w-full max-w-2xl overflow-hidden rounded-[1.6rem] border border-border bg-background shadow-2xl shadow-slate-950/30 dark:border-white/10 dark:bg-slate-950"
-            initial={{ opacity: 0, y: -18, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -12, scale: 0.98 }}
-            transition={{ type: "spring", stiffness: 420, damping: 30 }}
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            <div className="flex items-center gap-3 border-b border-border/80 px-5 py-4">
-              <Search className="h-5 w-5 text-muted-foreground" />
-              <input
-                ref={inputRef}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") onOpenChange(false);
-                  if (event.key === "Enter" && matches[0]) selectCommand(matches[0].href);
-                }}
-                placeholder="Search DAJEM services, products, or properties"
-                className="min-w-0 flex-1 bg-transparent text-base font-medium text-foreground outline-none placeholder:text-muted-foreground"
-              />
-              <kbd className="rounded-md border border-border bg-muted px-2 py-1 text-[10px] font-bold text-muted-foreground">ESC</kbd>
-            </div>
-            <div className="p-3">
-              <p className="px-2 pb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">Quick navigation</p>
-              <div className="grid gap-1">
-                {matches.map((item) => (
-                  <button
-                    key={item.href}
-                    type="button"
-                    onClick={() => selectCommand(item.href)}
-                    className="flex items-center gap-3 rounded-2xl p-3 text-left transition-colors hover:bg-accent"
-                  >
-                    <span className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", item.tone)}>
-                      <item.icon className="h-5 w-5" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block font-semibold text-foreground">{item.label}</span>
-                      <span className="mt-0.5 block truncate text-xs text-muted-foreground">{item.description}</span>
-                    </span>
-                    <Sparkles className="h-4 w-4 text-muted-foreground" />
-                  </button>
-                ))}
-                {matches.length === 0 && (
-                  <p className="px-3 py-8 text-center text-sm text-muted-foreground">No matching DAJEM destination yet.</p>
-                )}
-              </div>
-            </div>
-            <div className="flex items-center justify-between border-t border-border/80 px-5 py-3 text-[11px] text-muted-foreground">
-              <span className="inline-flex items-center gap-1.5"><Command className="h-3.5 w-3.5" /> DAJEM Command</span>
-              <span>Enter to open the first result</span>
-            </div>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <div
+      className="fixed inset-0 z-[70] flex items-start justify-center bg-slate-950/60 px-4 pt-[12vh] animate-in fade-in duration-150"
+      onMouseDown={() => onOpenChange(false)}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="DAJEM command palette"
+        className="w-full max-w-2xl overflow-hidden rounded-[1.6rem] border border-border bg-background shadow-2xl shadow-slate-950/30 dark:border-white/10 dark:bg-slate-950 animate-in fade-in zoom-in-95 duration-150"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-center gap-3 border-b border-border/80 px-5 py-4">
+          <Search className="h-5 w-5 text-muted-foreground" />
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") onOpenChange(false);
+              if (event.key === "Enter" && matches[0]) selectCommand(matches[0].href);
+            }}
+            placeholder="Search DAJEM services, products, or properties"
+            className="min-w-0 flex-1 bg-transparent text-base font-medium text-foreground outline-none placeholder:text-muted-foreground"
+          />
+          <kbd className="rounded-md border border-border bg-muted px-2 py-1 text-[10px] font-bold text-muted-foreground">ESC</kbd>
+        </div>
+        <div className="p-3">
+          <p className="px-2 pb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">Quick navigation</p>
+          <div className="grid gap-1">
+            {matches.map((item) => (
+              <button
+                key={item.href}
+                type="button"
+                onClick={() => selectCommand(item.href)}
+                className="flex items-center gap-3 rounded-2xl p-3 text-left transition-colors hover:bg-accent"
+              >
+                <span className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", item.tone)}>
+                  <item.icon className="h-5 w-5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-semibold text-foreground">{item.label}</span>
+                  <span className="mt-0.5 block truncate text-xs text-muted-foreground">{item.description}</span>
+                </span>
+                <Sparkles className="h-4 w-4 text-muted-foreground" />
+              </button>
+            ))}
+            {matches.length === 0 && (
+              <p className="px-3 py-8 text-center text-sm text-muted-foreground">No matching DAJEM destination yet.</p>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center justify-between border-t border-border/80 px-5 py-3 text-[11px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5"><Command className="h-3.5 w-3.5" /> DAJEM Command</span>
+          <span>Enter to open the first result</span>
+        </div>
+      </div>
+    </div>
   );
 }

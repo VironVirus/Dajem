@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { propertyListingForViewer } from "../packages/ui/src/lib/server/public-listing.ts";
 import { mockPaymentsAllowed } from "../packages/ui/src/lib/payment-policy.ts";
 import { assertLegacyLoginAllowed, legacyLoginKey, recordLegacyLoginFailure, clearLegacyLoginFailures } from "../packages/ui/src/lib/server/legacy-login-throttle.ts";
+import { checkRateLimit, clearRateLimitsForTest, clientIpFromHeaders } from "../packages/ui/src/lib/server/rate-limit.ts";
 import { normalizeDeliveryPhone, normalizeFarmDeliveryInput } from "../packages/ui/src/lib/farm-delivery.ts";
 
 const listing = {
@@ -71,4 +72,20 @@ test("farm delivery accepts Nigerian local numbers and normalizes to E.164", () 
     state: "Enugu",
     localGovernment: "Enugu North",
   }), /valid phone number/);
+});
+
+test("per-IP rate limiter enforces bucket quota and isolates different IPs", () => {
+  clearRateLimitsForTest();
+  const ip = clientIpFromHeaders({ get: (name) => (name === "x-forwarded-for" ? "198.51.100.10, 10.0.0.1" : null) });
+  assert.equal(ip, "198.51.100.10");
+
+  for (let i = 0; i < 3; i += 1) {
+    assert.equal(checkRateLimit("test-bucket", ip, { limit: 3, windowMs: 60_000 }).allowed, true);
+  }
+  const blocked = checkRateLimit("test-bucket", ip, { limit: 3, windowMs: 60_000 });
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.retryAfterSeconds >= 1);
+  // A different IP is unaffected
+  assert.equal(checkRateLimit("test-bucket", "203.0.113.20", { limit: 3, windowMs: 60_000 }).allowed, true);
+  clearRateLimitsForTest();
 });

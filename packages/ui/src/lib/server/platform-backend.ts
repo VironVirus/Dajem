@@ -22,7 +22,10 @@ const DEV_ADMIN_PASSWORD = "ChangeMe123!";
 const DEV_ADMIN_PHONE = "+23480000000";
 const SUPABASE_TABLE = process.env.SUPABASE_DAJEM_STATE_TABLE ?? "dajem_state";
 const SUPABASE_ROW_KEY = process.env.SUPABASE_DAJEM_STATE_KEY ?? "platform";
+const LIFTING_CATALOGUE_KEY = process.env.SUPABASE_DAJEM_LIFTING_KEY ?? "lifting_catalogue";
+const LIFTING_CACHE_TTL_MS = 60_000;
 let supabaseRuntimeState: "unknown" | "healthy" | "degraded" = "unknown";
+let cachedLiftingCatalogue: { value: LiftingCatalogueEstate[]; expiresAt: number } | null = null;
 
 function allowFileBackend() {
   return process.env.NODE_ENV !== "production";
@@ -30,6 +33,28 @@ function allowFileBackend() {
 
 function resolveDataFilePath() {
   return join(process.cwd(), ".dajem", "platform-state.json");
+}
+
+function resolveLiftingFilePath() {
+  return join(process.cwd(), ".dajem", "lifting-catalogue.json");
+}
+
+function normalizeLegacyImageUrl(imageUrl?: string) {
+  if (!imageUrl) return imageUrl;
+  const legacyMap: Record<string, string> = {
+    "/images/farms-hero-farm-v2.png": "/images/farms-hero-farm-v2.jpg",
+    "/images/farms-hero-generated.png": "/images/farms-hero-farm-v2.jpg",
+    "/images/farms-hero-generated.jpg": "/images/farms-hero-farm-v2.jpg",
+    "/images/homes-hero-suite-v2.png": "/images/homes-hero-suite-v2.jpg",
+    "/images/homes-hero-generated.png": "/images/homes-hero-suite-v2.jpg",
+    "/images/homes-hero-generated.jpg": "/images/homes-hero-suite-v2.jpg",
+    "/images/orbital-hero-field-v2.png": "/images/orbital-hero-field-v2.jpg",
+    "/images/orbital-hero-generated.png": "/images/orbital-hero-field-v2.jpg",
+    "/images/orbital-hero-generated.jpg": "/images/orbital-hero-field-v2.jpg",
+    "/images/group-hero-boardroom-v2.png": "/images/dajem-logo.jpg",
+    "/images/group-hero-generated.png": "/images/dajem-logo.jpg",
+  };
+  return legacyMap[imageUrl] ?? imageUrl;
 }
 
 function nowIso() {
@@ -116,10 +141,14 @@ function normalizeFarmDeliverySettings(value: unknown): FarmDeliverySettings {
   };
 }
 
-function normalizeLiftingCatalogue(catalogue: unknown): LiftingCatalogueEstate[] {
+function normalizeLiftingCatalogue(catalogue: unknown, fallbackToDefault = true): LiftingCatalogueEstate[] {
   const candidateList = Array.isArray(catalogue) && catalogue.length > 0 && catalogue.some((e) => e?.id === "nuakh-estate")
     ? catalogue
-    : (defaultLiftingEstates as LiftingCatalogueEstate[]);
+    : fallbackToDefault
+      ? (defaultLiftingEstates as LiftingCatalogueEstate[])
+      : Array.isArray(catalogue)
+        ? catalogue
+        : [];
 
   return (candidateList as LiftingCatalogueEstate[])
     .filter((estate): estate is LiftingCatalogueEstate => Boolean(estate && typeof estate === "object"))
@@ -151,6 +180,8 @@ function normalizeLiftingCatalogue(catalogue: unknown): LiftingCatalogueEstate[]
     .slice(0, 100);
 }
 
+const DEFAULT_LIFTING_CATALOGUE = normalizeLiftingCatalogue(defaultLiftingEstates);
+
 function createDefaultState(): PlatformState {
   const admin = createAdminUser();
 
@@ -168,7 +199,8 @@ function createDefaultState(): PlatformState {
     farmDeliverySettings: defaultFarmDeliverySettings(),
     supportTickets: [],
     auditLogs: [],
-    liftingCatalogue: normalizeLiftingCatalogue(defaultLiftingEstates),
+    // Lifting catalogue is stored/cached separately so hot mutations never clone or rewrite 413KB of plots.
+    liftingCatalogue: [],
   };
 }
 
@@ -191,13 +223,16 @@ function migrateInventory(inventory: InventoryItem[]) {
 
   return normalizeInventory(inventory).map((item) => ({
     ...item,
-    imageUrl: item.imageUrl || seedInventory[0]?.imageUrl,
+    imageUrl: normalizeLegacyImageUrl(item.imageUrl) || seedInventory[0]?.imageUrl,
   }));
 }
 
 function normalizePropertyListings(listings: PropertyListing[]) {
-  if (listings.length > 0) return listings;
-  return seedPropertyListings;
+  const list = listings.length > 0 ? listings : seedPropertyListings;
+  return list.map((listing) => ({
+    ...listing,
+    imageUrl: normalizeLegacyImageUrl(listing.imageUrl),
+  }));
 }
 
 function deriveHomesListingGroup(listing: PropertyListing): NonNullable<PropertyListing["listingGroup"]> {
@@ -208,8 +243,11 @@ function deriveHomesListingGroup(listing: PropertyListing): NonNullable<Property
 }
 
 function normalizeSurveyServices(services: SurveyService[]) {
-  if (services.length > 0) return services;
-  return seedSurveyServices;
+  const list = services.length > 0 ? services : seedSurveyServices;
+  return list.map((service) => ({
+    ...service,
+    imageUrl: normalizeLegacyImageUrl(service.imageUrl),
+  }));
 }
 
 function migratePendingStatus<T extends { status?: string }>(items: T[]) {
@@ -267,7 +305,7 @@ function sanitizeState(raw: unknown): PlatformState {
     farmDeliverySettings: normalizeFarmDeliverySettings(candidate.farmDeliverySettings),
     supportTickets: Array.isArray(candidate.supportTickets) ? candidate.supportTickets : [],
     auditLogs: Array.isArray(candidate.auditLogs) ? candidate.auditLogs.slice(0, 1000) : [],
-    liftingCatalogue: normalizeLiftingCatalogue(candidate.liftingCatalogue),
+    liftingCatalogue: [],
     brandLogoUrl: typeof candidate.brandLogoUrl === "string" ? candidate.brandLogoUrl.slice(0, 2000) : undefined,
   };
 }
@@ -506,6 +544,87 @@ async function readPlatformStateForUpdate(): Promise<StateForUpdate> {
 
 export async function readPlatformState() {
   return (await readPlatformStateForUpdate()).state;
+}
+
+export async function readLiftingCatalogue(): Promise<LiftingCatalogueEstate[]> {
+  if (cachedLiftingCatalogue && cachedLiftingCatalogue.expiresAt > Date.now()) {
+    return cachedLiftingCatalogue.value;
+  }
+
+  let resolved: LiftingCatalogueEstate[] = DEFAULT_LIFTING_CATALOGUE;
+
+  try {
+    if (useMySql()) {
+      const [rows] = await getMySqlPool().execute<RowDataPacket[]>(
+        "SELECT value FROM dajem_platform_state WHERE state_key = ?",
+        [LIFTING_CATALOGUE_KEY],
+      );
+      if (rows.length === 1 && rows[0]?.value) {
+        const parsed = typeof rows[0].value === "string" ? JSON.parse(rows[0].value) : rows[0].value;
+        const normalized = normalizeLiftingCatalogue(parsed, false);
+        if (normalized.length > 0) resolved = normalized;
+      }
+    } else {
+      const client = getSupabaseAdminClient();
+      if (client) {
+        const { data, error } = await client
+          .from(SUPABASE_TABLE)
+          .select("value")
+          .eq("key", LIFTING_CATALOGUE_KEY)
+          .maybeSingle();
+        if (!error && Array.isArray(data?.value) && data.value.length > 0) {
+          const normalized = normalizeLiftingCatalogue(data.value, false);
+          if (normalized.length > 0) resolved = normalized;
+        }
+      } else if (allowFileBackend()) {
+        try {
+          const raw = await readFile(/* turbopackIgnore: true */ resolveLiftingFilePath(), "utf8");
+          const normalized = normalizeLiftingCatalogue(JSON.parse(raw), false);
+          if (normalized.length > 0) resolved = normalized;
+        } catch {
+          // Use bundled default catalogue when no local override file exists.
+        }
+      }
+    }
+  } catch (error) {
+    console.error("Falling back to bundled lifting catalogue.", error);
+  }
+
+  cachedLiftingCatalogue = { value: resolved, expiresAt: Date.now() + LIFTING_CACHE_TTL_MS };
+  return resolved;
+}
+
+export async function writeLiftingCatalogue(estates: LiftingCatalogueEstate[]): Promise<LiftingCatalogueEstate[]> {
+  const normalized = normalizeLiftingCatalogue(estates, false);
+
+  if (useMySql()) {
+    await getMySqlPool().execute<ResultSetHeader>(
+      "INSERT INTO dajem_platform_state (state_key, value, revision) VALUES (?, ?, 1) ON DUPLICATE KEY UPDATE value = VALUES(value), revision = revision + 1, updated_at = CURRENT_TIMESTAMP(6)",
+      [LIFTING_CATALOGUE_KEY, JSON.stringify(normalized)],
+    );
+  } else {
+    const client = getSupabaseAdminClient();
+    if (client) {
+      const { error } = await client.from(SUPABASE_TABLE).upsert({
+        key: LIFTING_CATALOGUE_KEY,
+        value: normalized,
+        updated_at: nowIso(),
+      });
+      if (error) throw new Error("Unable to persist lifting catalogue.");
+    } else if (allowFileBackend()) {
+      const filePath = resolveLiftingFilePath();
+      await mkdir(dirname(filePath), { recursive: true });
+      await writeFile(filePath, JSON.stringify(normalized, null, 2), "utf8");
+    } else {
+      throw new Error("A persistent backend is required to update the lifting catalogue.");
+    }
+  }
+
+  cachedLiftingCatalogue = {
+    value: normalized.length > 0 ? normalized : DEFAULT_LIFTING_CATALOGUE,
+    expiresAt: Date.now() + LIFTING_CACHE_TTL_MS,
+  };
+  return cachedLiftingCatalogue.value;
 }
 
 export async function updatePlatformState<T>(

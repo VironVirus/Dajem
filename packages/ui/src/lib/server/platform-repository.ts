@@ -34,7 +34,7 @@ import type {
 } from "../store";
 import { shippingWeightKg } from "../store";
 import { normalizeFarmDeliveryInput, quoteFarmDelivery, type FarmDeliveryInput } from "../farm-delivery";
-import { getIntegrationStatus, getSupabaseAdminClient, getSupabaseAuthClient, getSupabaseMediaBucket, getSupabaseStorageBucket, hashPassword, publicUser, readPlatformState, updatePlatformState } from "./platform-backend";
+import { getIntegrationStatus, getSupabaseAdminClient, getSupabaseAuthClient, getSupabaseMediaBucket, getSupabaseStorageBucket, hashPassword, publicUser, readLiftingCatalogue, readPlatformState, updatePlatformState, writeLiftingCatalogue } from "./platform-backend";
 import { propertyListingForViewer } from "./public-listing";
 import { mockPaymentsAllowed } from "../payment-policy";
 import { canonicalizeLiftingPlotInput } from "../lifting-estates";
@@ -196,12 +196,12 @@ function requirePrincipalConsultant(state: PlatformState, sessionEmail: string |
   return user;
 }
 
-function approvedLiftingEstate(state: PlatformState, estateId: string) {
-  return state.liftingCatalogue.find((estate) => estate.id === estateId && estate.approved) ?? null;
+function approvedLiftingEstate(catalogue: LiftingCatalogueEstate[], estateId: string) {
+  return catalogue.find((estate) => estate.id === estateId && estate.approved) ?? null;
 }
 
-function findApprovedLiftingPlot(state: PlatformState, estateId: string, rawPlotNumber: string, courtId?: string) {
-  const estate = approvedLiftingEstate(state, estateId);
+function findApprovedLiftingPlot(catalogue: LiftingCatalogueEstate[], estateId: string, rawPlotNumber: string, courtId?: string) {
+  const estate = approvedLiftingEstate(catalogue, estateId);
   const canonical = canonicalizeLiftingPlotInput(estateId, rawPlotNumber, courtId);
   if (!estate || !canonical) return null;
 
@@ -232,21 +232,21 @@ function findApprovedLiftingPlot(state: PlatformState, estateId: string, rawPlot
   return { estate, plot, subEstate: resolvedSubEstate };
 }
 
-export async function listApprovedLiftingEstates(sessionEmail?: string | null) {
-  const state = await readPlatformState();
-  return state.liftingCatalogue
+export async function listApprovedLiftingEstates(_sessionEmail?: string | null) {
+  const catalogue = await readLiftingCatalogue();
+  return catalogue
     .filter((estate) => estate.approved && estate.plots.some((plot) => !plot.excluded))
     .map(({ id, name, subEstates }) => ({ id, name, subEstates }));
 }
 
 export async function lookupApprovedLiftingPlot(
-  sessionEmail: string | null | undefined,
+  _sessionEmail: string | null | undefined,
   estateId: string,
   plotNumber: string,
   courtId?: string,
 ) {
-  const state = await readPlatformState();
-  const match = findApprovedLiftingPlot(state, estateId, plotNumber, courtId);
+  const catalogue = await readLiftingCatalogue();
+  const match = findApprovedLiftingPlot(catalogue, estateId, plotNumber, courtId);
   return match
     ? {
         number: match.plot.number,
@@ -1247,11 +1247,12 @@ export async function startLiftingApplication(sessionEmail: string | null, paylo
   declarationName: string;
   documentAttachment: NonNullable<SurveyRequest["documentAttachments"]>[number];
 }) {
+  const catalogue = await readLiftingCatalogue();
   const { state, result } = await updatePlatformState(async (draft) => {
     const user = requireUser(draft, sessionEmail);
     if (!user.emailVerified) throw new Error("Confirm your email before starting a lifting application.");
     const match = findApprovedLiftingPlot(
-      draft,
+      catalogue,
       String(payload.estateId ?? ""),
       String(payload.plotNumber ?? ""),
       payload.courtId ? String(payload.courtId) : undefined,
@@ -1393,12 +1394,13 @@ export async function replaceLiftingCatalogue(
   sessionEmail: string | null,
   payload: { estates: LiftingCatalogueEstate[] },
 ) {
-  const { state } = await updatePlatformState((draft) => {
+  const estates = Array.isArray(payload.estates) ? payload.estates : [];
+  if (estates.length > 100) throw new Error("Too many estates in one catalogue update.");
+
+  const { state } = await updatePlatformState(async (draft) => {
     const principal = requirePrincipalConsultant(draft, sessionEmail);
-    const estates = Array.isArray(payload.estates) ? payload.estates : [];
-    if (estates.length > 100) throw new Error("Too many estates in one catalogue update.");
-    draft.liftingCatalogue = estates;
-    appendAuditLog(draft, { actor: publicUser(principal), action: "lifting.catalogue_replaced", detail: `${estates.length} private lifting estates saved.` });
+    const saved = await writeLiftingCatalogue(estates);
+    appendAuditLog(draft, { actor: publicUser(principal), action: "lifting.catalogue_replaced", detail: `${saved.length} private lifting estates saved.` });
   });
   return { snapshot: snapshotFor(state, sessionEmail), message: "Private lifting catalogue saved." };
 }

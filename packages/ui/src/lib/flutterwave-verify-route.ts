@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { completePaymentIntent, getPaymentIntent } from "./server/platform-repository";
+import { checkRateLimit, clientIpFromHeaders, rateLimitJsonResponse } from "./server/rate-limit";
 import { hasGuestOrderAccess, readSessionEmail, writeGuestOrderCookie } from "./server/session";
 import { mockPaymentsAllowed } from "./payment-policy";
 
@@ -11,6 +12,10 @@ function flutterwaveIsConfigured() {
 
 export async function GET(request: NextRequest) {
   try {
+    const limit = checkRateLimit("flutterwave-verify", clientIpFromHeaders(request.headers), { limit: 25, windowMs: 60_000 });
+    if (!limit.allowed) {
+      return rateLimitJsonResponse(limit.retryAfterSeconds, "Too many verification attempts. Please wait briefly.");
+    }
     const sessionEmail = await readSessionEmail(request);
     const txRef = request.nextUrl.searchParams.get("tx_ref");
     const transactionId = request.nextUrl.searchParams.get("transaction_id");
