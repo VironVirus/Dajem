@@ -2,12 +2,72 @@
 // Hostinger cron: keep one encrypted, recovery-compatible copy outside the web root.
 const { createCipheriv, createDecipheriv, randomBytes, scryptSync } = require('node:crypto');
 const { constants } = require('node:fs');
-const { chmod, copyFile, mkdir, readdir, rename, rm, unlink, writeFile } = require('node:fs/promises');
+const { chmod, copyFile, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } = require('node:fs/promises');
 const { homedir } = require('node:os');
-const { join } = require('node:path');
+const { join, resolve } = require('node:path');
 
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_FILES = 2000;
+const HOSTINGER_MEDIA_SCOPES = new Set(['property', 'farm', 'brand']);
+const HOSTINGER_MEDIA_MIME = {
+  '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+};
+
+async function collectHostingerMedia(files, initialBytes) {
+  const configured = process.env.DAJEM_MEDIA_DIR?.trim();
+  const root = configured ? resolve(configured) : join(homedir(), 'dajem-media');
+  let bytes = initialBytes;
+
+  try {
+    const info = await stat(root);
+    if (!info.isDirectory()) return bytes;
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return bytes;
+    throw error;
+  }
+
+  const stack = [[]];
+  while (stack.length > 0) {
+    const relSegments = stack.pop();
+    if (relSegments.length > 4) continue;
+    const currentDir = relSegments.length > 0 ? resolve(root, ...relSegments) : root;
+    const entries = await readdir(currentDir, { withFileTypes: true });
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      if (!/^[a-zA-Z0-9._-]+$/.test(entry.name) || entry.name === '.' || entry.name === '..') continue;
+      const nextSegments = [...relSegments, entry.name];
+      if (entry.isDirectory()) {
+        if (relSegments.length === 0 && !HOSTINGER_MEDIA_SCOPES.has(entry.name)) continue;
+        if (nextSegments.length <= 3) stack.push(nextSegments);
+        continue;
+      }
+      if (!entry.isFile() || nextSegments.length < 2) continue;
+
+      const extMatch = /\.(webp|jpg|jpeg|png)$/i.exec(entry.name);
+      if (!extMatch) continue;
+      const contentType = HOSTINGER_MEDIA_MIME[`.${extMatch[1].toLowerCase()}`];
+      if (!contentType) continue;
+
+      if (files.length >= MAX_FILES) throw new Error('Storage backup limit exceeded');
+      const data = await readFile(resolve(root, ...nextSegments));
+      bytes += data.length;
+      if (bytes > MAX_BYTES) throw new Error('Storage backup limit exceeded');
+      files.push({
+        bucket: 'hostinger-media',
+        path: nextSegments.join('/'),
+        contentType,
+        data: data.toString('base64'),
+      });
+    }
+  }
+
+  return bytes;
+}
 
 function backupRetentionCount() {
   const value = Number.parseInt(process.env.DAJEM_BACKUP_RETENTION_COUNT || '7', 10);
@@ -118,6 +178,7 @@ async function run() {
       }
     }
   }
+  bytes = await collectHostingerMedia(files, bytes);
   const after = await readState();
   if (before.updated_at !== after.updated_at || JSON.stringify(before.value) !== JSON.stringify(after.value)) throw new Error('Records changed during backup; retry later');
   const plaintext = Buffer.from(JSON.stringify({ format: 'dajem-platform-state', version: 2, createdAt: new Date().toISOString(), state: before.value, files }));

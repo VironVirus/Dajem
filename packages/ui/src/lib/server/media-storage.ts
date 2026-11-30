@@ -1,7 +1,8 @@
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 
+export const HOSTINGER_MEDIA_BACKUP_BUCKET = "hostinger-media";
 const ALLOWED_SCOPES = new Set(["property", "farm", "brand"]);
 const ALLOWED_EXT_MIME: Record<string, string> = {
   ".webp": "image/webp",
@@ -86,4 +87,84 @@ export async function hostingerMediaExists(relativePath: string): Promise<boolea
   } catch {
     return false;
   }
+}
+
+export interface BackupMediaFile {
+  bucket: string;
+  path: string;
+  contentType: string;
+  data: string;
+}
+
+export async function collectHostingerMediaFiles(options?: {
+  maxFiles?: number;
+  maxBytes?: number;
+  currentFiles?: number;
+  currentBytes?: number;
+}): Promise<{ files: BackupMediaFile[]; bytes: number }> {
+  const maxFiles = options?.maxFiles ?? 2000;
+  const maxBytes = options?.maxBytes ?? 20 * 1024 * 1024;
+  let totalFiles = options?.currentFiles ?? 0;
+  let totalBytes = options?.currentBytes ?? 0;
+
+  const root = resolve(getHostingerMediaDir());
+  const collected: BackupMediaFile[] = [];
+  let addedBytes = 0;
+
+  try {
+    const info = await stat(root);
+    if (!info.isDirectory()) return { files: [], bytes: 0 };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+      return { files: [], bytes: 0 };
+    }
+    throw error;
+  }
+
+  const stack: string[][] = [[]];
+  while (stack.length > 0) {
+    const relSegments = stack.pop()!;
+    if (relSegments.length > 4) continue;
+    const currentDir = relSegments.length > 0 ? resolve(root, ...relSegments) : root;
+    const entries = await readdir(currentDir, { withFileTypes: true });
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const nextSegments = [...relSegments, entry.name];
+      if (entry.isDirectory()) {
+        // Only descend into valid media scopes at root level
+        if (relSegments.length === 0 && !ALLOWED_SCOPES.has(entry.name)) continue;
+        if (nextSegments.length <= 3) stack.push(nextSegments);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+
+      const validated = validateMediaSegments(nextSegments);
+      if (!validated) continue;
+
+      if (totalFiles >= maxFiles) {
+        throw new Error("The file storage is too large to back up in the app.");
+      }
+
+      const fullPath = resolveSafeMediaPath(validated.relativePath);
+      if (!fullPath) continue;
+      const fileBytes = await readFile(fullPath);
+      if (totalBytes + fileBytes.length > maxBytes) {
+        throw new Error("Uploaded files exceed the 20 MB in-app backup limit. Use a separate storage backup instead.");
+      }
+
+      totalFiles += 1;
+      totalBytes += fileBytes.length;
+      addedBytes += fileBytes.length;
+      collected.push({
+        bucket: HOSTINGER_MEDIA_BACKUP_BUCKET,
+        path: validated.relativePath,
+        contentType: validated.contentType,
+        data: fileBytes.toString("base64"),
+      });
+    }
+  }
+
+  return { files: collected, bytes: addedBytes };
 }

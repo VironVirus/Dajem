@@ -1758,9 +1758,12 @@ export async function upsertPropertyListing(
 
     const existing = payload.id ? draft.propertyListings.find((entry) => entry.id === payload.id) : null;
     const previousPrice = existing?.price;
+    const explicitGallery = Array.isArray(payload.imageUrls);
     const media = sanitizePropertyGallery(
-      payload.imageUrl?.trim() || existing?.imageUrl,
-      payload.imageUrls ?? existing?.imageUrls,
+      explicitGallery
+        ? (payload.imageUrl?.trim() || payload.imageUrls?.[0])
+        : (payload.imageUrl?.trim() || existing?.imageUrl),
+      explicitGallery ? payload.imageUrls : existing?.imageUrls,
       homesImageUrl,
     );
     const next: PropertyListing = {

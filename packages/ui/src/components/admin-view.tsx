@@ -2,9 +2,12 @@
 
 import * as React from "react";
 import {
+  ArrowLeft,
   ArrowLeftRight,
+  ArrowRight,
   BarChart3,
   Building2,
+  Camera,
   CheckCircle2,
   ChevronRight,
   ClipboardList,
@@ -35,6 +38,7 @@ import {
   ShieldCheck,
   Sparkles,
   Sprout,
+  Star,
   Tag,
   Trash2,
   Truck,
@@ -95,6 +99,211 @@ function residenceLabel(type: PropertyListing["residenceType"]) {
 
 function joinHighlights(value: string[] | undefined) {
   return (value ?? []).join(", ");
+}
+
+const MAX_PROPERTY_GALLERY_PHOTOS = 6;
+
+function propertyGalleryOf(item: { imageUrl?: string; imageUrls?: string[] }): string[] {
+  const seen = new Set<string>();
+  const urls: string[] = [];
+  for (const candidate of [...(item.imageUrls ?? []), ...(item.imageUrl ? [item.imageUrl] : [])]) {
+    const cleaned = String(candidate ?? "").trim();
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    urls.push(cleaned);
+    if (urls.length >= MAX_PROPERTY_GALLERY_PHOTOS) break;
+  }
+  return urls;
+}
+
+function PropertyGalleryEditor({
+  gallery,
+  onChange,
+  onError,
+  idPrefix,
+}: {
+  gallery: string[];
+  onChange: (nextGallery: string[]) => void;
+  onError: (message: string) => void;
+  idPrefix: string;
+}) {
+  const [urlInput, setUrlInput] = React.useState("");
+  const [uploading, setUploading] = React.useState(false);
+
+  const handleFiles = async (files: FileList) => {
+    const remaining = MAX_PROPERTY_GALLERY_PHOTOS - gallery.length;
+    if (remaining <= 0) {
+      onError(`Maximum ${MAX_PROPERTY_GALLERY_PHOTOS} photos per property.`);
+      return;
+    }
+    setUploading(true);
+    try {
+      const uploaded: string[] = [];
+      for (const file of Array.from(files).slice(0, remaining)) {
+        const url = await uploadManagedImage(file, "property");
+        uploaded.push(url);
+      }
+      if (uploaded.length > 0) {
+        onChange(Array.from(new Set([...gallery, ...uploaded])).slice(0, MAX_PROPERTY_GALLERY_PHOTOS));
+      }
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Upload failed.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const addUrl = () => {
+    const trimmed = urlInput.trim();
+    if (!trimmed) return;
+    if (gallery.length >= MAX_PROPERTY_GALLERY_PHOTOS) {
+      onError(`Maximum ${MAX_PROPERTY_GALLERY_PHOTOS} photos per property.`);
+      return;
+    }
+    onChange(Array.from(new Set([...gallery, trimmed])).slice(0, MAX_PROPERTY_GALLERY_PHOTOS));
+    setUrlInput("");
+  };
+
+  const movePhoto = (index: number, delta: number) => {
+    const target = index + delta;
+    if (target < 0 || target >= gallery.length) return;
+    const next = [...gallery];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved!);
+    onChange(next);
+  };
+
+  const setAsCover = (url: string) => {
+    onChange([url, ...gallery.filter((item) => item !== url)]);
+  };
+
+  const removePhoto = (url: string) => {
+    onChange(gallery.filter((item) => item !== url));
+  };
+
+  return (
+    <div className="space-y-3 rounded-2xl border border-border/80 bg-muted/20 p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <Label htmlFor={`${idPrefix}-files`} className="inline-flex items-center gap-1.5 text-xs font-bold text-foreground">
+            <Camera className="h-3.5 w-3.5 text-blue-600" />
+            Property Photo Gallery (up to {MAX_PROPERTY_GALLERY_PHOTOS})
+          </Label>
+          <p className="text-[11px] text-muted-foreground">
+            First photo is the listing cover. Upload multiple photos, reorder, or remove unwanted submissions.
+          </p>
+        </div>
+        <Badge variant="secondary" className="text-[10px] font-bold">
+          {gallery.length} / {MAX_PROPERTY_GALLERY_PHOTOS} photos
+        </Badge>
+      </div>
+
+      <div className="grid gap-2.5 sm:grid-cols-2">
+        <Input
+          id={`${idPrefix}-files`}
+          type="file"
+          multiple
+          disabled={uploading || gallery.length >= MAX_PROPERTY_GALLERY_PHOTOS}
+          accept="image/jpeg,image/png,image/webp"
+          onChange={(e) => {
+            const files = e.target.files;
+            if (files && files.length > 0) void handleFiles(files);
+            e.target.value = "";
+          }}
+          className="h-9 text-xs file:text-xs"
+        />
+        <div className="flex gap-1.5">
+          <Input
+            id={`${idPrefix}-url`}
+            placeholder="Or paste image URL..."
+            value={urlInput}
+            onChange={(e) => setUrlInput(e.target.value)}
+            className="h-9 text-xs"
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!urlInput.trim() || gallery.length >= MAX_PROPERTY_GALLERY_PHOTOS}
+            onClick={addUrl}
+            className="h-9 px-3 text-xs shrink-0"
+          >
+            Add
+          </Button>
+        </div>
+      </div>
+
+      {uploading && (
+        <p className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+          Uploading and optimizing photos...
+        </p>
+      )}
+
+      {gallery.length > 0 ? (
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          {gallery.map((url, index) => (
+            <div key={url} className="overflow-hidden rounded-xl border border-border bg-background">
+              <div className="relative h-24 w-full bg-muted">
+                <img src={url} alt={`Property photo ${index + 1}`} className="h-full w-full object-cover" />
+                <div className="absolute inset-x-1 top-1 flex items-center justify-between gap-1">
+                  {index === 0 ? (
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-blue-600 px-2 py-0.5 text-[9px] font-bold text-white shadow">
+                      <Star className="h-2.5 w-2.5 fill-current" /> Cover
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setAsCover(url)}
+                      className="rounded-full bg-slate-950/75 px-2 py-0.5 text-[9px] font-bold text-white backdrop-blur-sm hover:bg-blue-600"
+                    >
+                      Set Cover
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`Remove photo ${index + 1}`}
+                    onClick={() => removePhoto(url)}
+                    className="flex h-5 w-5 items-center justify-center rounded-full bg-slate-950/75 text-white hover:bg-red-600"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+              <div className="flex items-center justify-between border-t border-border/60 px-1.5 py-1 text-[10px] text-muted-foreground">
+                <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-semibold text-blue-600 hover:underline dark:text-blue-400">
+                  <ExternalLink className="h-2.5 w-2.5" /> #{index + 1}
+                </a>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Move photo left"
+                    disabled={index === 0}
+                    onClick={() => movePhoto(index, -1)}
+                    className="rounded p-0.5 hover:bg-muted disabled:opacity-30"
+                  >
+                    <ArrowLeft className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Move photo right"
+                    disabled={index === gallery.length - 1}
+                    onClick={() => movePhoto(index, 1)}
+                    className="rounded p-0.5 hover:bg-muted disabled:opacity-30"
+                  >
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="rounded-xl border border-dashed p-3 text-center text-[11px] text-muted-foreground">
+          No custom photos yet. Default DAJEM Homes image will be used unless you upload photos.
+        </p>
+      )}
+    </div>
+  );
 }
 
 async function uploadManagedImage(file: File, scope: "farm" | "property" | "brand") {
@@ -189,6 +398,7 @@ const blankProperty: PropertyForm = {
   featured: false,
   imageBg: "from-emerald-700/25 to-slate-900/10",
   imageUrl: homesImageUrl,
+  imageUrls: [],
   summary: "",
   highlights: [],
   highlightsText: "",
@@ -496,6 +706,9 @@ export function AdminView() {
   const saveProperty = async (draft: PropertyForm) => {
     setAdminFeedback(null);
     try {
+      const gallery = draft.imageUrls !== undefined
+        ? draft.imageUrls.map((url) => url.trim()).filter(Boolean).slice(0, MAX_PROPERTY_GALLERY_PHOTOS)
+        : propertyGalleryOf(draft);
       await upsertPropertyListing({
         id: draft.id || undefined,
         title: draft.title,
@@ -509,7 +722,8 @@ export function AdminView() {
         baths: draft.baths,
         size: draft.size,
         featured: draft.featured,
-        imageUrl: draft.imageUrl,
+        imageUrl: gallery[0] ?? "",
+        imageUrls: gallery,
         imageBg: draft.imageBg,
         summary: draft.summary,
         highlights: splitHighlights(draft.highlightsText),
@@ -1541,13 +1755,15 @@ export function AdminView() {
 
                 {/* Listings Compact Scroll List */}
                 <div className="max-h-[560px] overflow-y-auto pr-1 space-y-3 no-scrollbar">
-                  {filteredProperties.map((property) => (
+                  {filteredProperties.map((property) => {
+                    const gallery = propertyGalleryOf(property);
+                    return (
                     <div
                       key={property.id}
                       className="flex flex-col gap-3 rounded-2xl border border-border/80 bg-card/60 p-4 transition hover:border-blue-500/50 sm:flex-row sm:items-start sm:justify-between"
                     >
                       <div className="flex items-start gap-3 min-w-0">
-                        <ImagePreview imageUrl={property.imageUrl} fallbackClass="border-blue-500/20 bg-blue-500/10 text-blue-600" />
+                        <ImagePreview imageUrl={gallery[0] ?? property.imageUrl} fallbackClass="border-blue-500/20 bg-blue-500/10 text-blue-600" />
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="font-bold text-foreground text-sm">{property.title}</p>
@@ -1557,6 +1773,12 @@ export function AdminView() {
                             <span className="rounded-full bg-blue-500/10 px-2 py-0.5 text-[10px] font-bold text-blue-700 dark:text-blue-300">
                               {homesGroupLabel(property.listingGroup, property.type)}
                             </span>
+                            {gallery.length > 0 && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">
+                                <Camera className="h-2.5 w-2.5" />
+                                {gallery.length} {gallery.length === 1 ? "photo" : "photos"}
+                              </span>
+                            )}
                           </div>
                           <p className="mt-1 text-xs text-muted-foreground">
                             {property.location} · <strong className="text-foreground">{formatCurrency(property.price)}</strong>
@@ -1567,6 +1789,27 @@ export function AdminView() {
                             <p className="mt-1 text-[11px] text-muted-foreground">
                               Agent: <strong className="text-foreground">{property.submittedByName}</strong> ({property.submittedByEmail})
                             </p>
+                          )}
+                          {gallery.length > 1 && (
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                              {gallery.map((photoUrl, idx) => (
+                                <a
+                                  key={photoUrl}
+                                  href={photoUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  title={`Inspect photo ${idx + 1} full-size`}
+                                  className="relative h-10 w-12 overflow-hidden rounded-lg border border-border/80 bg-muted transition hover:ring-2 hover:ring-blue-500"
+                                >
+                                  <img src={photoUrl} alt={`${property.title} photo ${idx + 1}`} className="h-full w-full object-cover" />
+                                  {idx === 0 && (
+                                    <span className="absolute bottom-0 inset-x-0 bg-blue-600/85 text-center text-[8px] font-bold text-white">
+                                      Cover
+                                    </span>
+                                  )}
+                                </a>
+                              ))}
+                            </div>
                           )}
                         </div>
                       </div>
@@ -1599,6 +1842,8 @@ export function AdminView() {
                           className="h-8 text-xs"
                           onClick={() => setEditingProperty({
                             ...property,
+                            imageUrl: gallery[0] ?? property.imageUrl,
+                            imageUrls: gallery,
                             highlightsText: joinHighlights(property.highlights),
                           })}
                         >
@@ -1620,7 +1865,8 @@ export function AdminView() {
                         )}
                       </div>
                     </div>
-                  ))}
+                  );
+                  })}
                   {filteredProperties.length === 0 && (
                     <div className="rounded-2xl border border-dashed p-8 text-center text-xs text-muted-foreground">
                       No property listings match your query.
@@ -1774,31 +2020,20 @@ export function AdminView() {
                   />
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="space-y-1">
-                    <Label htmlFor="prop-img" className="text-xs font-semibold">Image URL</Label>
-                    <Input
-                      id="prop-img"
-                      value={propertyDraft.imageUrl ?? ""}
-                      onChange={(e) => setPropertyDraft((cur) => ({ ...cur, imageUrl: e.target.value }))}
-                      className="h-9 text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="prop-file" className="text-xs font-semibold">Or Upload Image</Label>
-                    <Input
-                      id="prop-file"
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) void uploadManagedImage(file, "property")
-                          .then((url) => setPropertyDraft((cur) => ({ ...cur, imageUrl: url })))
-                          .catch((err) => setMediaError(err instanceof Error ? err.message : "Upload failed."));
-                      }}
-                      className="h-9 text-xs file:text-xs"
-                    />
-                  </div>
+                <PropertyGalleryEditor
+                  idPrefix="admin-new-prop"
+                  gallery={propertyDraft.imageUrls ?? []}
+                  onChange={(nextGallery) =>
+                    setPropertyDraft((cur) => ({
+                      ...cur,
+                      imageUrls: nextGallery,
+                      imageUrl: nextGallery[0] ?? "",
+                    }))
+                  }
+                  onError={(message) => setMediaError(message)}
+                />
+
+                <div className="max-w-xs">
                   <Select
                     label="Initial Status"
                     value={propertyDraft.status}
@@ -2666,30 +2901,22 @@ export function AdminView() {
               />
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label className="text-xs font-semibold">Image URL</Label>
-                <Input
-                  value={editingProperty.imageUrl ?? ""}
-                  onChange={(e) => setEditingProperty({ ...editingProperty, imageUrl: e.target.value })}
-                  className="h-9 text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs font-semibold">Replace with Local Image (Max 5MB)</Label>
-                <Input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void uploadManagedImage(file, "property")
-                      .then((url) => setEditingProperty((current) => current ? { ...current, imageUrl: url } : current))
-                      .catch((err) => setMediaError(err instanceof Error ? err.message : "Upload failed."));
-                  }}
-                  className="h-9 text-xs file:text-xs"
-                />
-              </div>
-            </div>
+            <PropertyGalleryEditor
+              idPrefix="admin-edit-prop"
+              gallery={editingProperty.imageUrls ?? propertyGalleryOf(editingProperty)}
+              onChange={(nextGallery) =>
+                setEditingProperty((current) =>
+                  current
+                    ? {
+                        ...current,
+                        imageUrls: nextGallery,
+                        imageUrl: nextGallery[0] ?? "",
+                      }
+                    : current,
+                )
+              }
+              onError={(message) => setMediaError(message)}
+            />
 
             <div className="flex justify-end gap-2 pt-3 border-t">
               <Button type="button" variant="outline" onClick={() => setEditingProperty(null)}>Cancel</Button>

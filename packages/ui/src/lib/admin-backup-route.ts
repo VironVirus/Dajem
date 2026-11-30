@@ -2,6 +2,7 @@ import { createCipheriv, randomBytes, scrypt as scryptCallback } from "node:cryp
 import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
 import { getIntegrationStatus, getSupabaseAdminClient, getSupabaseMediaBucket, getSupabaseStorageBucket, readPlatformState } from "./server/platform-backend";
+import { collectHostingerMediaFiles } from "./server/media-storage";
 import { readSessionEmail } from "./server/session";
 
 export const runtime = "nodejs";
@@ -13,37 +14,50 @@ const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
 
 async function collectUploads() {
   const client = getSupabaseAdminClient();
-  if (!client) throw new Error("File storage is not configured. A complete backup cannot be created.");
   const files: { bucket: string; path: string; contentType: string; data: string }[] = [];
   let bytes = 0;
-  for (const bucket of new Set([getSupabaseMediaBucket(), getSupabaseStorageBucket()])) {
-    const directories = [""];
-    while (directories.length) {
-      const directory = directories.pop()!;
-      for (let offset = 0; ; offset += 100) {
-        const { data, error } = await client.storage.from(bucket).list(directory, { limit: 100, offset, sortBy: { column: "name", order: "asc" } });
-        if (error || !data) throw new Error("Could not list all uploaded files. No backup was created.");
-        for (const item of data) {
-          const path = directory ? `${directory}/${item.name}` : item.name;
-          if (!item.id) {
-            if (path.split("/").length > 32 || directories.length >= MAX_FILES) throw new Error("The file storage is too large to back up in the app.");
-            directories.push(path);
-            continue;
+
+  if (client) {
+    for (const bucket of new Set([getSupabaseMediaBucket(), getSupabaseStorageBucket()])) {
+      const directories = [""];
+      while (directories.length) {
+        const directory = directories.pop()!;
+        for (let offset = 0; ; offset += 100) {
+          const { data, error } = await client.storage.from(bucket).list(directory, { limit: 100, offset, sortBy: { column: "name", order: "asc" } });
+          if (error || !data) throw new Error("Could not list all uploaded files. No backup was created.");
+          for (const item of data) {
+            const path = directory ? `${directory}/${item.name}` : item.name;
+            if (!item.id) {
+              if (path.split("/").length > 32 || directories.length >= MAX_FILES) throw new Error("The file storage is too large to back up in the app.");
+              directories.push(path);
+              continue;
+            }
+            if (files.length >= MAX_FILES) throw new Error("The file storage is too large to back up in the app.");
+            const expectedSize = Number(item.metadata?.size ?? 0);
+            if (Number.isFinite(expectedSize) && bytes + expectedSize > MAX_UPLOAD_BYTES) throw new Error("Uploaded files exceed the 20 MB in-app backup limit. Use a separate storage backup instead.");
+            const result = await client.storage.from(bucket).download(path);
+            if (result.error || !result.data) throw new Error("An uploaded file could not be downloaded. No backup was created.");
+            if (bytes + result.data.size > MAX_UPLOAD_BYTES) throw new Error("Uploaded files exceed the 20 MB in-app backup limit. Use a separate storage backup instead.");
+            const buffer = Buffer.from(await result.data.arrayBuffer());
+            bytes += buffer.length;
+            files.push({ bucket, path, contentType: String(item.metadata?.mimetype || result.data.type || "application/octet-stream"), data: buffer.toString("base64") });
           }
-          if (files.length >= MAX_FILES) throw new Error("The file storage is too large to back up in the app.");
-          const expectedSize = Number(item.metadata?.size ?? 0);
-          if (Number.isFinite(expectedSize) && bytes + expectedSize > MAX_UPLOAD_BYTES) throw new Error("Uploaded files exceed the 20 MB in-app backup limit. Use a separate storage backup instead.");
-          const result = await client.storage.from(bucket).download(path);
-          if (result.error || !result.data) throw new Error("An uploaded file could not be downloaded. No backup was created.");
-          if (bytes + result.data.size > MAX_UPLOAD_BYTES) throw new Error("Uploaded files exceed the 20 MB in-app backup limit. Use a separate storage backup instead.");
-          const buffer = Buffer.from(await result.data.arrayBuffer());
-          bytes += buffer.length;
-          files.push({ bucket, path, contentType: String(item.metadata?.mimetype || result.data.type || "application/octet-stream"), data: buffer.toString("base64") });
+          if (data.length < 100) break;
         }
-        if (data.length < 100) break;
       }
     }
   }
+
+  // Also back up images stored on Hostinger persistent disk (~/dajem-media or DAJEM_MEDIA_DIR).
+  const hostingerMedia = await collectHostingerMediaFiles({
+    maxFiles: MAX_FILES,
+    maxBytes: MAX_UPLOAD_BYTES,
+    currentFiles: files.length,
+    currentBytes: bytes,
+  });
+  files.push(...hostingerMedia.files);
+  bytes += hostingerMedia.bytes;
+
   return files;
 }
 

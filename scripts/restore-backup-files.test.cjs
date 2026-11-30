@@ -1,6 +1,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { createCipheriv, randomBytes, scryptSync } = require("node:crypto");
+const { mkdtemp, readFile, rm } = require("node:fs/promises");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
 const { decryptArchive, readStagingConfig, restoreFiles, validateFiles } = require("./restore-backup-files.cjs");
 
 function encryptedPayload(payload, passphrase = "a private test passphrase long enough") {
@@ -53,4 +56,21 @@ test("uploads without overwrite and verifies bytes through a fake staging storag
   const report = await restoreFiles(files, storage, { apply: true });
   assert.equal(report[0].status, "restored");
   await assert.rejects(() => restoreFiles(files, storage, { apply: true }), /Refusing to overwrite/);
+});
+
+test("restores hostinger-media files to a staging directory without overwrite and verifies bytes", async () => {
+  const stagingMediaDir = await mkdtemp(join(tmpdir(), "dajem-restore-media-"));
+  try {
+    const files = validateFiles(samplePayload([
+      { bucket: "hostinger-media", path: "property/agent/villa.webp", contentType: "image/webp", data: Buffer.from("villa-image-bytes").toString("base64") },
+    ]));
+    await assert.rejects(() => restoreFiles(files, null, { apply: true }), /DAJEM_STAGING_MEDIA_DIR/);
+    const report = await restoreFiles(files, null, { apply: true, hostingerMediaDir: stagingMediaDir });
+    assert.equal(report[0].status, "restored");
+    const written = await readFile(join(stagingMediaDir, "property/agent/villa.webp"), "utf8");
+    assert.equal(written, "villa-image-bytes");
+    await assert.rejects(() => restoreFiles(files, null, { apply: true, hostingerMediaDir: stagingMediaDir }), /Refusing to overwrite/);
+  } finally {
+    await rm(stagingMediaDir, { recursive: true, force: true });
+  }
 });

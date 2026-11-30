@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // Restore uploaded backup files only into a deliberately selected staging Supabase project.
 const { createDecipheriv, createHash, scryptSync } = require("node:crypto");
-const { readFile } = require("node:fs/promises");
+const { mkdir, readFile, writeFile } = require("node:fs/promises");
+const { homedir } = require("node:os");
+const { dirname, join, resolve, sep } = require("node:path");
 const readline = require("node:readline");
 
 const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
 const PRODUCTION_PROJECT_REF = "inkttilgzxkqhviejglb";
-const ALLOWED_BUCKETS = new Set(["dajem-media", "dajem-documents"]);
+const ALLOWED_BUCKETS = new Set(["dajem-media", "dajem-documents", "hostinger-media"]);
 
 function sha256(value) {
   return createHash("sha256").update(value).digest("hex");
@@ -88,21 +90,51 @@ function validateFiles(payload) {
   });
 }
 
-async function restoreFiles(files, storage, { apply = false } = {}) {
+async function restoreFiles(files, storage, { apply = false, hostingerMediaDir = null } = {}) {
   const report = [];
+  const prodMediaDir = resolve(join(homedir(), "dajem-media"));
   for (const file of files) {
     const item = { bucket: file.bucket, path: file.path, contentType: file.contentType, bytes: file.bytes.length, sha256: file.sha256, status: apply ? "pending" : "dry-run" };
     if (apply) {
-      const { error: uploadError } = await storage.from(file.bucket).upload(file.path, file.bytes, { contentType: file.contentType, upsert: false });
-      if (uploadError) {
-        if (/already exists|duplicate|409/i.test(String(uploadError.message || uploadError))) throw new Error(`Refusing to overwrite existing staging object: ${file.bucket}/${file.path}`);
-        throw new Error(`Could not upload ${file.bucket}/${file.path}: ${uploadError.message || uploadError}`);
+      if (file.bucket === "hostinger-media") {
+        const targetDir = typeof hostingerMediaDir === "string" ? hostingerMediaDir.trim() : "";
+        if (!targetDir) {
+          throw new Error("Set DAJEM_STAGING_MEDIA_DIR to restore hostinger-media files.");
+        }
+        const root = resolve(targetDir);
+        if (root === prodMediaDir) {
+          throw new Error("Refusing to restore hostinger-media directly into the production ~/dajem-media directory. Use a separate staging media directory.");
+        }
+        const targetPath = resolve(root, ...file.path.split("/"));
+        if (!targetPath.startsWith(`${root}${sep}`)) {
+          throw new Error(`Unsafe restore target path for hostinger-media/${file.path}.`);
+        }
+        await mkdir(dirname(targetPath), { recursive: true });
+        try {
+          await writeFile(targetPath, file.bytes, { flag: "wx", mode: 0o644 });
+        } catch (error) {
+          if (error && error.code === "EEXIST") {
+            throw new Error(`Refusing to overwrite existing staging media file: hostinger-media/${file.path}`);
+          }
+          throw error;
+        }
+        const restored = await readFile(targetPath);
+        if (restored.length !== file.bytes.length || sha256(restored) !== file.sha256) {
+          throw new Error(`SHA-256 verification failed for hostinger-media/${file.path}.`);
+        }
+        item.status = "restored";
+      } else {
+        const { error: uploadError } = await storage.from(file.bucket).upload(file.path, file.bytes, { contentType: file.contentType, upsert: false });
+        if (uploadError) {
+          if (/already exists|duplicate|409/i.test(String(uploadError.message || uploadError))) throw new Error(`Refusing to overwrite existing staging object: ${file.bucket}/${file.path}`);
+          throw new Error(`Could not upload ${file.bucket}/${file.path}: ${uploadError.message || uploadError}`);
+        }
+        const { data, error: downloadError } = await storage.from(file.bucket).download(file.path);
+        if (downloadError || !data) throw new Error(`Could not verify ${file.bucket}/${file.path} after upload.`);
+        const restored = Buffer.from(await data.arrayBuffer());
+        if (restored.length !== file.bytes.length || sha256(restored) !== file.sha256) throw new Error(`SHA-256 verification failed for ${file.bucket}/${file.path}.`);
+        item.status = "restored";
       }
-      const { data, error: downloadError } = await storage.from(file.bucket).download(file.path);
-      if (downloadError || !data) throw new Error(`Could not verify ${file.bucket}/${file.path} after upload.`);
-      const restored = Buffer.from(await data.arrayBuffer());
-      if (restored.length !== file.bytes.length || sha256(restored) !== file.sha256) throw new Error(`SHA-256 verification failed for ${file.bucket}/${file.path}.`);
-      item.status = "restored";
     }
     report.push(item);
   }
@@ -138,7 +170,7 @@ async function main() {
   if (confirmedRef !== config.projectRef) throw new Error("Staging project reference was not confirmed. No files were uploaded.");
   const { createClient } = require("@supabase/supabase-js");
   const client = createClient(config.url, config.serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
-  printReport(await restoreFiles(files, client.storage, { apply: true }));
+  printReport(await restoreFiles(files, client.storage, { apply: true, hostingerMediaDir: process.env.DAJEM_STAGING_MEDIA_DIR || null }));
 }
 
 if (require.main === module) main().catch((error) => { console.error(`File restore failed: ${error.message}`); process.exitCode = 1; });

@@ -8,7 +8,7 @@ import { mockPaymentsAllowed } from "../packages/ui/src/lib/payment-policy.ts";
 import { assertLegacyLoginAllowed, legacyLoginKey, recordLegacyLoginFailure, clearLegacyLoginFailures } from "../packages/ui/src/lib/server/legacy-login-throttle.ts";
 import { checkRateLimit, clearRateLimitsForTest, clientIpFromHeaders } from "../packages/ui/src/lib/server/rate-limit.ts";
 import { normalizeDeliveryPhone, normalizeFarmDeliveryInput } from "../packages/ui/src/lib/farm-delivery.ts";
-import { hostingerMediaExists, readHostingerMediaFile, resolveSafeMediaPath, validateMediaSegments, writeHostingerMediaFile } from "../packages/ui/src/lib/server/media-storage.ts";
+import { collectHostingerMediaFiles, hostingerMediaExists, readHostingerMediaFile, resolveSafeMediaPath, validateMediaSegments, writeHostingerMediaFile } from "../packages/ui/src/lib/server/media-storage.ts";
 
 const listing = {
   id: "PROP-TEST", title: "Test property", status: "Approved",
@@ -125,6 +125,13 @@ test("Hostinger media storage writes, checks existence, and serves files from di
     assert.ok(loaded);
     assert.equal(loaded.contentType, "image/webp");
     assert.deepEqual(loaded.bytes, payload);
+
+    const backupBundle = await collectHostingerMediaFiles();
+    assert.equal(backupBundle.files.length, 1);
+    assert.equal(backupBundle.files[0].bucket, "hostinger-media");
+    assert.equal(backupBundle.files[0].path, samplePath);
+    assert.equal(backupBundle.files[0].contentType, "image/webp");
+    assert.deepEqual(Buffer.from(backupBundle.files[0].data, "base64"), payload);
   } finally {
     if (prevDir === undefined) delete process.env.DAJEM_MEDIA_DIR;
     else process.env.DAJEM_MEDIA_DIR = prevDir;
